@@ -1,0 +1,212 @@
+// Prisma schema for FitAI Pro
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  TRAINER
+  ADMIN
+}
+
+model User {
+  id              String           @id @default(uuid())
+  email           String           @unique
+  password        String
+  name            String
+  role            Role             @default(USER)
+  age             Int?
+  gender          String?
+  height          Float?
+  weight          Float?
+  fitnessGoal     String?
+  fitnessLevel    String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  refreshTokens   RefreshToken[]
+  workouts        Workout[]
+  workoutSessions WorkoutSession[]
+  meals           Meal[]
+  waterLogs       WaterLog[]
+  recoveryLogs    RecoveryLog[]
+  chatMessages    ChatMessage[]
+  settings        UserSettings?
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@map("refresh_tokens")
+}
+
+model Exercise {
+  id           String            @id @default(uuid())
+  name         String
+  muscleGroup  String
+  equipment    String
+  difficulty   String
+  instructions String?
+  imageUrl     String?
+  createdAt    DateTime          @default(now())
+  workoutExs   WorkoutExercise[]
+  loggedSets   LoggedSet[]
+
+  @@map("exercises")
+}
+
+model Workout {
+  id              String            @id @default(uuid())
+  title           String
+  description     String?
+  goal            String
+  difficulty      String
+  durationMinutes Int
+  estimatedCalories Int
+  isAiGenerated   Boolean           @default(true)
+  createdById     String?
+  createdBy       User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime          @default(now())
+  workoutExs      WorkoutExercise[]
+  sessions        WorkoutSession[]
+
+  @@map("workouts")
+}
+
+model WorkoutExercise {
+  id           String   @id @default(uuid())
+  workoutId    String
+  workout      Workout  @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  exerciseId   String
+  exercise     Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  orderIndex   Int      @default(0)
+  targetSets   Int      @default(3)
+  targetReps   Int      @default(10)
+  targetWeight Float    @default(20.0)
+
+  @@map("workout_exercises")
+}
+
+model WorkoutSession {
+  id              String      @id @default(uuid())
+  workoutId       String
+  workout         Workout     @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  durationSeconds Int
+  caloriesBurned  Int
+  totalVolumeKg   Float       @default(0)
+  completedAt     DateTime    @default(now())
+  loggedSets      LoggedSet[]
+
+  @@map("workout_sessions")
+}
+
+model LoggedSet {
+  id            String         @id @default(uuid())
+  sessionId     String
+  session       WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  exerciseId    String
+  exercise      Exercise       @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  setNumber     Int
+  repsCompleted Int
+  weightKg      Float
+  isCompleted   Boolean        @default(true)
+
+  @@map("logged_sets")
+}
+
+model Food {
+  id        String   @id @default(uuid())
+  name      String
+  calories  Int
+  proteinG  Float
+  carbsG    Float
+  fatG      Float
+  category  String
+  createdAt DateTime @default(now())
+
+  @@map("foods")
+}
+
+model Meal {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mealType  String
+  foodName  String
+  calories  Int
+  proteinG  Float
+  carbsG    Float
+  fatG      Float
+  createdAt DateTime @default(now())
+
+  @@map("meals")
+}
+
+model WaterLog {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amountMl  Int
+  createdAt DateTime @default(now())
+
+  @@map("water_logs")
+}
+
+model RecoveryLog {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recoveryScore Int      @default(92)
+  bodyBattery   Int      @default(85)
+  hrvMs         Int      @default(68)
+  sleepHours    Float    @default(7.5)
+  sleepQuality  Int      @default(88)
+  stressScore   Int      @default(22)
+  fatigueLevel  String   @default("Low")
+  createdAt     DateTime @default(now())
+
+  @@map("recovery_logs")
+}
+
+model ChatMessage {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sender         String
+  content        String
+  promptCategory String?
+  createdAt      DateTime @default(now())
+
+  @@map("chat_messages")
+}
+
+model UserSettings {
+  id                 String   @id @default(uuid())
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pushNotifications  Boolean  @default(true)
+  emailNotifications Boolean  @default(true)
+  privacyPublic      Boolean  @default(false)
+  language           String   @default("en")
+  appleHealthSynced  Boolean  @default(true)
+  googleFitSynced    Boolean  @default(false)
+  garminSynced       Boolean  @default(true)
+  stravaSynced       Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  @@map("user_settings")
+}

@@ -1,0 +1,108 @@
+:root {
+  /* Colors */
+  --bg-main: #0D0D0D;
+  --bg-card: #161616;
+  --bg-card-alt: #101010;
+  --bg-card-hover: #1f1f1f;
+  
+  --primary: #F5C400;
+  --primary-hover: #e0b300;
+  --primary-glow: rgba(245, 196, 0, 0.35);
+  
+  --accent: #FFD60A;
+  --accent-glow: rgba(255, 214, 10, 0.25);
+  
+  --pink-accent: #FFB300;
+  --blue-accent: #CA8A04;
+  --cyan-accent: #FDE68A;
+  --purple-accent: #D946EF;
+
+  --success: #A3E635;
+  --success-bg: rgba(163, 230, 53, 0.12);
+  --warning: #F59E0B;
+  --warning-bg: rgba(245, 158, 11, 0.12);
+  --danger: #EF4444;
+  --danger-bg: rgba(239, 68, 68, 0.12);
+
+  --text-main: #FFFFFF;
+  --text-muted: #B0AA9A;
+  --text-dim: #6E685C;
+
+  --border-color: rgba(255, 214, 10, 0.09);
+  --border-highlight: rgba(255, 214, 10, 0.25);
+  --glass-bg: rgba(22, 22, 22, 0.75);
+  --glass-border: rgba(255, 214, 10, 0.12);
+
+  /* Fonts */
+  --font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  /* Typography Scale */
+  --font-size-xs: 11px;
+  --font-size-sm: 12.5px;
+  --font-size-base: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 20px;
+  --font-size-2xl: 26px;
+  --font-size-3xl: 34px;
+
+  /* Spacing Scale */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+
+  /* Radius */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-full: 9999px;
+
+  /* Shadows & Glows */
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 20px 45px -18px rgba(0, 0, 0, 0.8);
+  --glow-primary: 0 10px 30px -10px rgba(245, 196, 0, 0.5);
+
+  /* Transitions */
+  --transition-fast: 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-normal: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Mobile Responsive Overrides & Viewport Fixes */
+@media (max-width: 768px) {
+  :root {
+    --font-size-2xl: 19px;
+    --font-size-3xl: 23px;
+  }
+
+  body {
+    -webkit-tap-highlight-color: transparent;
+    padding-bottom: env(safe-area-inset-bottom, 20px);
+  }
+
+  html, body {
+    overflow-x: hidden !important;
+    width: 100vw !important;
+    position: relative;
+  }
+
+  /* Prevent text and element horizontal overflow */
+  div, section, main, article, header, nav, aside {
+    box-sizing: border-box;
+  }
+
+  /* Grid single-column stacking rules for mobile screens */
+  .responsive-grid-split,
+  .responsive-grid-3,
+  .responsive-grid-4 {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Card padding on mobile */
+  .mobile-card-compact {
+    padding: 16px 14px !important;
+  }
+}
