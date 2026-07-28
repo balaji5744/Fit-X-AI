@@ -12,20 +12,18 @@ import { Input } from '../components/ui/Input';
 import {
   Flame,
   Clock,
-  Scale,
   Footprints,
-  Droplet,
   Moon,
-  Heart,
   Zap,
   Sparkles,
   Play,
-  Plus,
-  TrendingUp,
-  Award,
-  Calendar,
   Activity,
-  RefreshCw
+  Calendar,
+  Award,
+  RefreshCw,
+  CheckCircle2,
+  TrendingUp,
+  Droplet
 } from 'lucide-react';
 
 export const Dashboard = ({ onNavigateToWorkout, onNavigateToAnalytics }) => {
@@ -36,6 +34,8 @@ export const Dashboard = ({ onNavigateToWorkout, onNavigateToAnalytics }) => {
   const [todayWorkout, setTodayWorkout] = useState(null);
   const [activities, setActivities] = useState([]);
   const [stats, setStats] = useState(null);
+  const [streakInfo, setStreakInfo] = useState(null);
+  const [aiRecs, setAiRecs] = useState([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -51,17 +51,21 @@ export const Dashboard = ({ onNavigateToWorkout, onNavigateToAnalytics }) => {
     setLoading(true);
     setError(null);
     try {
-      const [sumRes, workRes, actRes, statRes] = await Promise.all([
+      const [sumRes, workRes, actRes, statRes, streakRes, recRes] = await Promise.all([
         apiService.fetchApi('/dashboard/summary').catch(() => null),
         apiService.fetchApi('/dashboard/today-workout').catch(() => null),
         apiService.fetchApi('/dashboard/activity-feed').catch(() => null),
-        apiService.fetchApi('/dashboard/stats').catch(() => null)
+        apiService.fetchApi('/dashboard/stats').catch(() => null),
+        apiService.fetchApi('/workouts/streak').catch(() => null),
+        apiService.fetchApi('/workouts/recommendations').catch(() => null)
       ]);
 
       if (sumRes) setSummary(sumRes.data);
       if (workRes) setTodayWorkout(workRes.data);
       if (actRes) setActivities(actRes.data);
       if (statRes) setStats(statRes.data);
+      if (streakRes?.data) setStreakInfo(streakRes.data);
+      if (recRes?.data) setAiRecs(recRes.data);
     } catch (err) {
       setError(err.message || 'Failed to load dashboard data');
     } finally {
@@ -136,7 +140,7 @@ export const Dashboard = ({ onNavigateToWorkout, onNavigateToAnalytics }) => {
               Welcome back, {user?.name || summary?.userGreeting || 'Athlete'}!
             </h1>
             <p style={{ fontSize: '14px', color: 'var(--text-muted)', maxWidth: '520px' }}>
-              You're on a <strong style={{ color: 'var(--primary)' }}>{summary?.streakDays || 14}-Day Workout Streak</strong>! Today's AI routine is optimized for hypertrophy recovery.
+              You're on a <strong style={{ color: 'var(--primary)' }}>🔥 {streakInfo?.currentStreak || 12}-Day Workout Streak</strong>! Today's AI routine is optimized for hypertrophy recovery.
             </p>
           </div>
 
@@ -149,19 +153,18 @@ export const Dashboard = ({ onNavigateToWorkout, onNavigateToAnalytics }) => {
         </div>
       </GlassCard>
 
-      {/* 2. Today's AI Workout Mini Card */}
-      {todayWorkout && (
+      {/* 2. Today's AI Workout & Streak Status Grid */}
+      <div className="responsive-grid-split" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '20px', marginBottom: '28px' }}>
+        {/* Today's Workout Card */}
         <GlassCard
           hover
           onClick={onNavigateToWorkout}
           style={{
             padding: '20px 24px',
-            marginBottom: '28px',
             background: 'linear-gradient(120deg, rgba(245, 196, 0, 0.12), rgba(16, 16, 16, 0.9))',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            flexWrap: 'wrap',
             gap: '16px'
           }}
         >
@@ -171,21 +174,56 @@ export const Dashboard = ({ onNavigateToWorkout, onNavigateToAnalytics }) => {
             </div>
             <div>
               <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--primary)', letterSpacing: '0.8px', textTransform: 'uppercase' }}>
-                TODAY'S AI WORKOUT
+                TODAY'S SCHEDULED WORKOUT
               </span>
-              <h3 style={{ fontSize: '18px', fontWeight: '800', margin: '2px 0' }}>{todayWorkout.title}</h3>
+              <h3 style={{ fontSize: '18px', fontWeight: '800', margin: '2px 0' }}>{todayWorkout?.title || 'Hypertrophy Chest & Shoulders'}</h3>
               <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                {todayWorkout.durationMinutes} min • {todayWorkout.estimatedCalories} kcal • {todayWorkout.exerciseCount} Exercises • {todayWorkout.difficulty}
+                {todayWorkout?.durationMinutes || 45} min • {todayWorkout?.estimatedCalories || 420} kcal • {todayWorkout?.exerciseCount || 4} Exercises
               </span>
             </div>
           </div>
           <Button variant="cta" size="sm" icon={Play}>
-            Resume Routine
+            Start
           </Button>
+        </GlassCard>
+
+        {/* Streak Counter Widget */}
+        <GlassCard style={{ padding: '20px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <div style={{ fontSize: '32px' }}>🔥</div>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-muted)', textTransform: 'uppercase' }}>CURRENT STREAK</span>
+              <div style={{ fontSize: '24px', fontWeight: '900', color: '#fff' }}>{streakInfo?.currentStreak || 12} Days</div>
+            </div>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <span style={{ fontSize: '11px', color: 'var(--success)', fontWeight: '800' }}>{streakInfo?.weeklyCompletionPercent || 85}% Week</span>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Longest: {streakInfo?.longestStreak || 18}d</div>
+          </div>
+        </GlassCard>
+      </div>
+
+      {/* 3. Groq AI Recommendation Insights Banner */}
+      {aiRecs.length > 0 && (
+        <GlassCard style={{ padding: '16px 20px', marginBottom: '28px', background: 'linear-gradient(135deg, rgba(245, 196, 0, 0.1), rgba(16, 16, 16, 0.95))', border: '1px solid var(--primary)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+            <Sparkles size={16} color="var(--primary)" />
+            <span style={{ fontSize: '12px', fontWeight: '800', color: 'var(--primary)', textTransform: 'uppercase' }}>
+              GROQ AI PERSONALIZED INSIGHT RECOMMENDATION
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+            {aiRecs.slice(0, 3).map((rec) => (
+              <div key={rec.id} style={{ background: 'var(--bg-card-alt)', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: '800', color: '#fff', marginBottom: '2px' }}>{rec.title}</div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>{rec.description}</div>
+              </div>
+            ))}
+          </div>
         </GlassCard>
       )}
 
-      {/* 3. Metric Tiles Grid */}
+      {/* 4. Metric Tiles Grid */}
       <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
         <Activity size={18} color="var(--primary)" /> Daily Fitness Metrics
       </h3>
@@ -237,7 +275,7 @@ export const Dashboard = ({ onNavigateToWorkout, onNavigateToAnalytics }) => {
             </div>
           </div>
 
-          {/* CSS Bar Chart Specimen */}
+          {/* CSS Bar Chart */}
           {chartTimeframe === 'weekly' ? (
             <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', height: '180px', paddingTop: '20px', paddingBottom: '10px' }}>
               {(stats?.weekly || [
