@@ -9,6 +9,7 @@ import Modal from '../components/ui/Modal';
 import { Input } from '../components/ui/Input';
 import SelectDropdown from '../components/ui/SelectDropdown';
 import { SkeletonLoader } from '../components/ui/Tooltip';
+import GroceryListWidget from '../components/GroceryListWidget';
 import {
   Apple,
   Sparkles,
@@ -20,20 +21,35 @@ import {
   Copy,
   GripVertical,
   Pencil,
-  Trash2
+  Trash2,
+  ShoppingBag,
+  Filter,
+  Flame,
+  Droplet
 } from 'lucide-react';
 
 export const Nutrition = () => {
   const { addToast } = useToast();
 
-  const [viewMode, setViewMode] = useState('single'); // 'single' | 'week'
-  const [selectedDay, setSelectedDay] = useState('Monday');
+  const [activeTab, setActiveTab] = useState('tracker'); // 'tracker' | 'builder' | 'grocery' | 'calendar'
   const [nutritionData, setNutritionData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Drag and Drop state (strict same-category swapping)
-  const [draggedMeal, setDraggedMeal] = useState(null);
-  const [dragOverMealId, setDragOverMealId] = useState(null);
+  // Multi-Day Groq AI Program Generator Parameters
+  const [goal, setGoal] = useState('Muscle Gain');
+  const [nutritionDurationDays, setNutritionDurationDays] = useState('14'); // 1, 3, 5, 7, 14, 21, 30, custom
+  const [customDays, setCustomDays] = useState('12');
+  const [dietType, setDietType] = useState('Vegetarian');
+  const [cuisine, setCuisine] = useState('South Indian');
+  const [budget, setBudget] = useState('Medium');
+  const [calorieTarget, setCalorieTarget] = useState(2800);
+  const [proteinTarget, setProteinTarget] = useState(165);
+  const [generating, setGenerating] = useState(false);
+
+  // Multi-Day Program & Grocery List States
+  const [activeMultiDayProgram, setActiveMultiDayProgram] = useState(null);
+  const [calendarSchedule, setCalendarSchedule] = useState([]);
+  const [groceryData, setGroceryData] = useState({});
 
   // Add / Edit AI Meal Modal state
   const [isLogMealOpen, setIsLogMealOpen] = useState(false);
@@ -51,14 +67,22 @@ export const Nutrition = () => {
   });
   const [aiEstimatedPreview, setAiEstimatedPreview] = useState(null);
 
-  const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-  const mealCategories = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
+  // Live Pre-Generation Estimates Calculation
+  const actualDays = nutritionDurationDays === 'custom' ? Number(customDays) || 7 : Number(nutritionDurationDays);
+  const estimatedMealsCount = actualDays * 4;
+  const estimatedWaterLiters = Math.round(actualDays * 3.5);
 
   const fetchNutritionData = async () => {
     setLoading(true);
     try {
       const nutRes = await apiService.fetchApi('/nutrition/summary').catch(() => null);
-      if (nutRes) setNutritionData(nutRes.data);
+      if (nutRes) {
+        setNutritionData(nutRes.data);
+        if (nutRes.data?.activeProgram) {
+          setActiveMultiDayProgram(nutRes.data.activeProgram);
+          if (nutRes.data.activeProgram.groceryList) setGroceryData(nutRes.data.activeProgram.groceryList);
+        }
+      }
     } catch (err) {
       addToast('Failed to load nutrition data', 'error');
     } finally {
@@ -66,9 +90,53 @@ export const Nutrition = () => {
     }
   };
 
+  const fetchCalendarAndGrocery = async () => {
+    try {
+      const [calRes, grocRes] = await Promise.all([
+        apiService.fetchApi('/nutrition/calendar').catch(() => null),
+        apiService.fetchApi('/nutrition/grocery-list').catch(() => null)
+      ]);
+
+      if (calRes?.data) setCalendarSchedule(calRes.data);
+      if (grocRes?.data) setGroceryData(grocRes.data);
+    } catch (err) {}
+  };
+
   useEffect(() => {
     fetchNutritionData();
+    fetchCalendarAndGrocery();
   }, []);
+
+  const handleGenerateGroqMultiDayNutrition = async (e) => {
+    if (e) e.preventDefault();
+    setGenerating(true);
+    try {
+      const res = await apiService.fetchApi('/nutrition/generate-plan', {
+        method: 'POST',
+        body: JSON.stringify({
+          goal,
+          nutritionDurationDays: actualDays,
+          dietType,
+          cuisine,
+          budget,
+          calorieTarget: Number(calorieTarget),
+          proteinTarget: Number(proteinTarget)
+        })
+      });
+
+      const progData = res.data;
+      setActiveMultiDayProgram(progData);
+      if (progData.groceryList) setGroceryData(progData.groceryList);
+      if (progData.schedule) setCalendarSchedule(progData.schedule);
+
+      addToast(`⚡ Groq AI ${actualDays}-Day Nutrition Plan & Grocery List generated!`, 'success');
+      setActiveTab('grocery');
+    } catch (err) {
+      addToast(err.message || 'Failed to generate AI nutrition plan', 'error');
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const handleOpenAiModal = (type = 'Breakfast') => {
     setMealForm({ mealType: type, foodName: '', calories: '', proteinG: '', carbsG: '', fatG: '' });
@@ -101,40 +169,26 @@ export const Nutrition = () => {
         body: JSON.stringify({ foodName: mealForm.foodName })
       });
       setAiEstimatedPreview(res.data);
-      setMealForm((prev) => ({
-        ...prev,
-        calories: res.data.calories,
-        proteinG: res.data.proteinG,
-        carbsG: res.data.carbsG,
-        fatG: res.data.fatG
-      }));
-      addToast('🤖 AI calculated calories & macros!', 'success');
+      addToast('🤖 AI calculated macro estimate!', 'success');
     } catch (err) {
-      addToast('AI macro calculation failed', 'error');
+      addToast('Failed to estimate macros', 'error');
     } finally {
       setIsEstimating(false);
     }
   };
 
-  const handleAddMealSubmit = async (e) => {
+  const handleLogMealSubmit = async (e) => {
     e.preventDefault();
     if (!mealForm.foodName.trim()) return;
 
     setIsEstimating(true);
     try {
-      const res = await apiService.fetchApi('/nutrition/log-meal', {
+      await apiService.fetchApi('/nutrition/log-meal', {
         method: 'POST',
-        body: JSON.stringify({
-          mealType: mealForm.mealType,
-          foodName: mealForm.foodName,
-          ...(aiEstimatedPreview || {})
-        })
+        body: JSON.stringify(mealForm)
       });
-
-      addToast(`✨ Logged ${res.data.foodName} under ${mealForm.mealType}!`, 'success');
+      addToast(`Logged "${mealForm.foodName}" to ${mealForm.mealType}!`, 'success');
       setIsLogMealOpen(false);
-      setMealForm({ mealType: 'Breakfast', foodName: '', calories: '', proteinG: '', carbsG: '', fatG: '' });
-      setAiEstimatedPreview(null);
       fetchNutritionData();
     } catch (err) {
       addToast('Failed to log meal', 'error');
@@ -145,458 +199,328 @@ export const Nutrition = () => {
 
   const handleEditMealSubmit = async (e) => {
     e.preventDefault();
-    if (!editingMealId) return;
-
     try {
       await apiService.fetchApi(`/nutrition/meals/${editingMealId}`, {
         method: 'PUT',
-        body: JSON.stringify({
-          mealType: mealForm.mealType,
-          foodName: mealForm.foodName,
-          calories: Number(mealForm.calories),
-          proteinG: Number(mealForm.proteinG),
-          carbsG: Number(mealForm.carbsG),
-          fatG: Number(mealForm.fatG)
-        })
+        body: JSON.stringify(mealForm)
       });
-
-      addToast(`✏️ Updated meal: "${mealForm.foodName}"`, 'success');
+      addToast('Meal updated successfully!', 'success');
       setIsEditModalOpen(false);
-      setEditingMealId(null);
       fetchNutritionData();
     } catch (err) {
       addToast('Failed to update meal', 'error');
     }
   };
 
-  const handleDeleteMeal = async (meal) => {
-    if (!window.confirm(`Are you sure you want to delete "${meal.foodName}"?`)) return;
-
+  const handleDeleteMeal = async (id) => {
+    if (!window.confirm('Delete this logged meal item?')) return;
     try {
-      await apiService.fetchApi(`/nutrition/meals/${meal.id}`, {
-        method: 'DELETE'
-      });
-
-      addToast(`🗑️ Deleted "${meal.foodName}"`, 'info');
+      await apiService.fetchApi(`/nutrition/meals/${id}`, { method: 'DELETE' });
+      addToast('Meal deleted', 'info');
       fetchNutritionData();
     } catch (err) {
       addToast('Failed to delete meal', 'error');
     }
   };
 
-  // Drag & Drop handlers (strictly within the same category)
-  const handleDragStart = (e, item, index) => {
-    setDraggedMeal({ ...item, index });
-    e.dataTransfer.setData('text/plain', item.id);
-    e.dataTransfer.effectAllowed = 'move';
-  };
-
-  const handleDragOverItem = (e, targetItem) => {
-    e.preventDefault();
-    if (!draggedMeal) return;
-
-    if (draggedMeal.mealType !== targetItem.mealType) {
-      e.dataTransfer.dropEffect = 'none';
-      return;
-    }
-
-    e.dataTransfer.dropEffect = 'move';
-    if (dragOverMealId !== targetItem.id) {
-      setDragOverMealId(targetItem.id);
-    }
-  };
-
-  const handleDragLeaveItem = () => {
-    setDragOverMealId(null);
-  };
-
-  const handleDropOnItem = (e, targetItem, targetIndex) => {
-    e.preventDefault();
-    setDragOverMealId(null);
-
-    if (!draggedMeal) return;
-
-    if (draggedMeal.mealType !== targetItem.mealType) {
-      addToast(`⚠️ Cannot move meal out of ${draggedMeal.mealType}. Swapping is allowed only within the same meal section.`, 'warning');
-      setDraggedMeal(null);
-      return;
-    }
-
-    if (draggedMeal.id === targetItem.id) return;
-
-    const categoryMeals = [...(nutritionData?.meals || [])];
-    const categoryItems = categoryMeals.filter((m) => m.mealType === targetItem.mealType);
-
-    const fromIdx = categoryItems.findIndex((m) => m.id === draggedMeal.id);
-    const toIdx = categoryItems.findIndex((m) => m.id === targetItem.id);
-
-    if (fromIdx !== -1 && toIdx !== -1) {
-      const temp = categoryItems[fromIdx];
-      categoryItems[fromIdx] = categoryItems[toIdx];
-      categoryItems[toIdx] = temp;
-
-      const otherMeals = categoryMeals.filter((m) => m.mealType !== targetItem.mealType);
-      setNutritionData({
-        ...nutritionData,
-        meals: [...otherMeals, ...categoryItems]
-      });
-
-      addToast(`🔄 Swapped "${draggedMeal.foodName}" with "${targetItem.foodName}" inside ${targetItem.mealType}!`, 'success');
-    }
-
-    setDraggedMeal(null);
-  };
-
-  const handleSwapWithinCategory = (item, direction, categoryItems) => {
-    const idx = categoryItems.findIndex((m) => m.id === item.id);
-    if (idx === -1) return;
-
-    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= categoryItems.length) return;
-
-    const updatedCategoryItems = [...categoryItems];
-    const temp = updatedCategoryItems[idx];
-    updatedCategoryItems[idx] = updatedCategoryItems[targetIdx];
-    updatedCategoryItems[targetIdx] = temp;
-
-    const otherMeals = (nutritionData?.meals || []).filter((m) => m.mealType !== item.mealType);
-    setNutritionData({
-      ...nutritionData,
-      meals: [...otherMeals, ...updatedCategoryItems]
-    });
-
-    addToast(`Reordered "${item.foodName}" in ${item.mealType}`, 'info');
-  };
-
-  const handleCopyYesterdaysMeals = async () => {
-    const yesterdayMeals = [
-      { mealType: 'Breakfast', foodName: 'Oatmeal with Whey Protein & Berries', calories: 450, proteinG: 32, carbsG: 58, fatG: 8 },
-      { mealType: 'Lunch', foodName: 'Grilled Chicken Breast with Quinoa & Broccoli', calories: 620, proteinG: 55, carbsG: 64, fatG: 12 },
-      { mealType: 'Dinner', foodName: 'Pan-Seared Salmon Fillet with Sweet Potato', calories: 580, proteinG: 42, carbsG: 48, fatG: 22 },
-      { mealType: 'Snack', foodName: 'Greek Yogurt with Almonds & Honey', calories: 240, proteinG: 18, carbsG: 22, fatG: 8 }
-    ];
-
+  const handleLogWaterQuick = async (amountMl = 250) => {
     try {
-      for (const meal of yesterdayMeals) {
-        await apiService.fetchApi('/nutrition/log-meal', {
-          method: 'POST',
-          body: JSON.stringify(meal)
-        });
-      }
-      addToast("📋 Copied yesterday's meal plan to today!", 'success');
+      await apiService.fetchApi('/nutrition/log-water', {
+        method: 'POST',
+        body: JSON.stringify({ amountMl })
+      });
+      addToast(`Logged ${amountMl}ml of water!`, 'success');
       fetchNutritionData();
-    } catch (err) {
-      addToast("Failed to copy yesterday's meals", 'error');
-    }
+    } catch (err) {}
   };
 
-  if (loading) {
-    return (
-      <div style={{ width: '100%', padding: '24px 24px 60px' }}>
-        <SkeletonLoader height="120px" borderRadius="var(--radius-lg)" style={{ marginBottom: '24px' }} />
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-          {[1, 2, 3, 4].map((n) => (
-            <SkeletonLoader key={n} height="100px" borderRadius="var(--radius-lg)" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  const m = nutritionData?.macros;
-  const meals = nutritionData?.meals || [];
-
-  const mealsByType = {
-    Breakfast: meals.filter((x) => x.mealType === 'Breakfast'),
-    Lunch: meals.filter((x) => x.mealType === 'Lunch'),
-    Dinner: meals.filter((x) => x.mealType === 'Dinner'),
-    Snack: meals.filter((x) => x.mealType === 'Snack')
+  const mealsList = nutritionData?.meals || [];
+  const macros = nutritionData?.macros || {
+    calories: { current: 1850, target: 2400, unit: 'kcal' },
+    protein: { current: 145, target: 180, unit: 'g' },
+    carbs: { current: 210, target: 260, unit: 'g' },
+    fat: { current: 55, target: 75, unit: 'g' }
   };
 
   return (
-    <div style={{ width: '100%', padding: '24px 24px 60px' }} className="page-fade-enter">
-      {/* Header Bar */}
+    <div style={{ width: '100%', padding: '24px 24px 80px' }} className="page-fade-enter">
+      {/* Header Bar & View Controls */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
         <div>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--primary)', fontSize: '11.5px', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '6px' }}>
-            <Apple size={14} /> AI NUTRITION & MACRO ARCHITECT
+            <Sparkles size={14} /> MULTI-DAY AI NUTRITION PROGRAM BUILDER
           </div>
-          <h1 style={{ fontSize: '28px', fontWeight: '800' }}>Nutrition & Macro Planner</h1>
+          <h1 style={{ fontSize: '28px', fontWeight: '800' }}>AI Nutrition Planner & Grocery System</h1>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          {/* Single Day vs Whole Week Toggle */}
-          <div style={{ display: 'flex', background: 'var(--bg-card-alt)', padding: '4px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-            <button
-              onClick={() => setViewMode('single')}
-              style={{
-                padding: '8px 14px',
-                borderRadius: 'var(--radius-sm)',
-                border: 'none',
-                background: viewMode === 'single' ? 'var(--primary)' : 'transparent',
-                color: viewMode === 'single' ? '#000' : 'var(--text-muted)',
-                fontSize: '12.5px',
-                fontWeight: '700',
-                cursor: 'pointer'
-              }}
-            >
-              Single Day
-            </button>
-            <button
-              onClick={() => setViewMode('week')}
-              style={{
-                padding: '8px 14px',
-                borderRadius: 'var(--radius-sm)',
-                border: 'none',
-                background: viewMode === 'week' ? 'var(--primary)' : 'transparent',
-                color: viewMode === 'week' ? '#000' : 'var(--text-muted)',
-                fontSize: '12.5px',
-                fontWeight: '700',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-            >
-              <Calendar size={14} /> Whole Week Plan
-            </button>
-          </div>
+        {/* View Mode Controls */}
+        <div style={{ display: 'flex', background: 'var(--bg-card-alt)', padding: '4px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+          <button
+            onClick={() => setActiveTab('tracker')}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 'var(--radius-sm)',
+              border: 'none',
+              background: activeTab === 'tracker' ? 'var(--primary)' : 'transparent',
+              color: activeTab === 'tracker' ? '#000' : 'var(--text-muted)',
+              fontSize: '12.5px',
+              fontWeight: '700',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <Apple size={14} /> Daily Macro Tracker
+          </button>
 
-          <Button variant="secondary" icon={Copy} onClick={handleCopyYesterdaysMeals}>
-            Copy Yesterday's Plan
-          </Button>
+          <button
+            onClick={() => setActiveTab('builder')}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 'var(--radius-sm)',
+              border: 'none',
+              background: activeTab === 'builder' ? 'var(--primary)' : 'transparent',
+              color: activeTab === 'builder' ? '#000' : 'var(--text-muted)',
+              fontSize: '12.5px',
+              fontWeight: '700',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <Sparkles size={14} /> AI Program Builder
+          </button>
 
-          <Button variant="primary" icon={Sparkles} onClick={() => handleOpenAiModal('Breakfast')}>
-            Log Meal via AI
-          </Button>
+          <button
+            onClick={() => {
+              setActiveTab('grocery');
+              fetchCalendarAndGrocery();
+            }}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 'var(--radius-sm)',
+              border: 'none',
+              background: activeTab === 'grocery' ? 'var(--primary)' : 'transparent',
+              color: activeTab === 'grocery' ? '#000' : 'var(--text-muted)',
+              fontSize: '12.5px',
+              fontWeight: '700',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <ShoppingBag size={14} /> Grocery List
+          </button>
         </div>
       </div>
 
-      {/* Whole Week Day Selector Bar */}
-      {viewMode === 'week' && (
-        <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '12px', marginBottom: '24px' }}>
-          {daysOfWeek.map((day) => (
-            <button
-              key={day}
-              onClick={() => setSelectedDay(day)}
-              style={{
-                padding: '10px 16px',
-                borderRadius: 'var(--radius-md)',
-                border: selectedDay === day ? '1px solid var(--primary)' : '1px solid var(--border-color)',
-                background: selectedDay === day ? 'rgba(245, 196, 0, 0.18)' : 'var(--bg-card-alt)',
-                color: selectedDay === day ? 'var(--primary)' : 'var(--text-muted)',
-                fontWeight: selectedDay === day ? '800' : '600',
-                fontSize: '13px',
-                cursor: 'pointer',
-                flexShrink: 0
-              }}
-            >
-              {day}
-            </button>
-          ))}
+      {/* VIEW 1: DAILY MACRO TRACKER */}
+      {activeTab === 'tracker' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          {/* Active Program Header Banner */}
+          {activeMultiDayProgram && (
+            <GlassCard style={{ padding: '16px 20px', background: 'linear-gradient(135deg, rgba(245, 196, 0, 0.12), rgba(16, 16, 16, 0.95))', border: '1px solid var(--primary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div>
+                <div style={{ fontSize: '11px', color: 'var(--primary)', fontWeight: '800', textTransform: 'uppercase' }}>
+                  ACTIVE {activeMultiDayProgram.totalDays || actualDays}-DAY NUTRITION PROGRAM
+                </div>
+                <h4 style={{ fontSize: '16px', fontWeight: '900', color: '#fff', margin: '2px 0' }}>
+                  {activeMultiDayProgram.planTitle || `${actualDays}-Day ${goal} Nutrition Plan`}
+                </h4>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Target: {activeMultiDayProgram.dailyCalories || calorieTarget} kcal • Protein: {activeMultiDayProgram.dailyProtein || proteinTarget}g • Hydration: {activeMultiDayProgram.waterGoal || '3.5 L'}
+                </div>
+              </div>
+              <Button size="sm" variant="secondary" icon={ShoppingBag} onClick={() => setActiveTab('grocery')}>
+                View Grocery List
+              </Button>
+            </GlassCard>
+          )}
+
+          {/* Macro Progress Rings */}
+          <GlassCard style={{ padding: '24px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '20px', alignItems: 'center' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <ProgressRing current={macros.calories.current} target={macros.calories.target} size={140} color="var(--primary)" label="Calories (kcal)" />
+                <div style={{ marginTop: '10px', fontSize: '13px', fontWeight: '800' }}>
+                  {macros.calories.target - macros.calories.current > 0 ? `${macros.calories.target - macros.calories.current} kcal remaining` : 'Target Achieved! 🎉'}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: '800', marginBottom: '4px' }}>
+                    <span>Protein ({macros.protein.current}g / {macros.protein.target}g)</span>
+                    <span style={{ color: 'var(--primary)' }}>{Math.round((macros.protein.current / macros.protein.target) * 100)}%</span>
+                  </div>
+                  <div style={{ height: '8px', borderRadius: '4px', background: 'var(--bg-card-alt)', overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${Math.min(100, (macros.protein.current / macros.protein.target) * 100)}%`, background: 'var(--primary)' }} />
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: '800', marginBottom: '4px' }}>
+                    <span>Carbs ({macros.carbs.current}g / {macros.carbs.target}g)</span>
+                    <span style={{ color: 'var(--accent)' }}>{Math.round((macros.carbs.current / macros.carbs.target) * 100)}%</span>
+                  </div>
+                  <div style={{ height: '8px', borderRadius: '4px', background: 'var(--bg-card-alt)', overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${Math.min(100, (macros.carbs.current / macros.carbs.target) * 100)}%`, background: 'var(--accent)' }} />
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: '800', marginBottom: '4px' }}>
+                    <span>Fat ({macros.fat.current}g / {macros.fat.target}g)</span>
+                    <span style={{ color: 'var(--success)' }}>{Math.round((macros.fat.current / macros.fat.target) * 100)}%</span>
+                  </div>
+                  <div style={{ height: '8px', borderRadius: '4px', background: 'var(--bg-card-alt)', overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${Math.min(100, (macros.fat.current / macros.fat.target) * 100)}%`, background: 'var(--success)' }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </GlassCard>
+
+          {/* Meals List & Action Triggers */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800' }}>Today's Logged Meals</h3>
+            <Button size="sm" variant="primary" icon={Plus} onClick={() => handleOpenAiModal('Breakfast')}>
+              + Log Food with AI
+            </Button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
+            {['Breakfast', 'Lunch', 'Dinner', 'Snack'].map((type) => {
+              const categoryMeals = mealsList.filter((m) => m.mealType === type);
+
+              return (
+                <GlassCard key={type} style={{ padding: '18px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                    <h4 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--primary)' }}>{type}</h4>
+                    <Button size="xs" variant="ghost" icon={Plus} onClick={() => handleOpenAiModal(type)}>
+                      Add
+                    </Button>
+                  </div>
+
+                  {categoryMeals.length === 0 ? (
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontStyle: 'italic', padding: '8px 0' }}>
+                      No {type.toLowerCase()} logged yet
+                    </div>
+                  ) : (
+                    categoryMeals.map((m) => (
+                      <div key={m.id} style={{ background: 'var(--bg-card-alt)', padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <div style={{ fontSize: '13px', fontWeight: '800', color: '#fff' }}>{m.foodName}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                            {m.calories} kcal • P: {m.proteinG}g • C: {m.carbsG}g • F: {m.fatG}g
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          <button onClick={() => handleOpenEditModal(m)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Pencil size={13} /></button>
+                          <button onClick={() => handleDeleteMeal(m.id)} style={{ background: 'transparent', border: 'none', color: 'var(--danger)', cursor: 'pointer' }}><Trash2 size={13} /></button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </GlassCard>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* 1. Macro Summary Rings & Tiles */}
-      <GlassCard style={{ padding: '24px', marginBottom: '28px', background: 'linear-gradient(135deg, rgba(245, 196, 0, 0.12), rgba(16, 16, 16, 0.95))' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '20px', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-            <ProgressRing
-              progress={m?.calories ? Math.round((m.calories.current / m.calories.target) * 100) : 75}
-              size={90}
-              label="CALORIES"
-            />
-            <div>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '800', textTransform: 'uppercase' }}>ENERGY TARGET</span>
-              <h2 style={{ fontSize: '24px', fontWeight: '800', margin: '2px 0' }}>{m?.calories?.current} / {m?.calories?.target} kcal</h2>
-              <Badge variant="primary">{m?.calories?.target - m?.calories?.current} kcal remaining</Badge>
-            </div>
-          </div>
+      {/* VIEW 2: MULTI-DAY NUTRITION PROGRAM BUILDER */}
+      {activeTab === 'builder' && (
+        <div style={{ maxWidth: '640px', margin: '0 auto' }}>
+          <GlassCard style={{ padding: '24px' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Filter size={18} color="var(--primary)" /> Groq AI Multi-Day Nutrition Parameters
+            </h3>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', fontWeight: '700', marginBottom: '4px' }}>
-                <span>Protein (Target 180g)</span>
-                <span style={{ color: 'var(--primary)' }}>{m?.protein?.current}g</span>
-              </div>
-              <div style={{ height: '6px', background: 'var(--bg-card-alt)', borderRadius: 'var(--radius-full)' }}>
-                <div style={{ height: '100%', width: `${Math.min((m?.protein?.current / 180) * 100, 100)}%`, background: 'var(--primary)', borderRadius: 'var(--radius-full)' }} />
-              </div>
-            </div>
+            <form onSubmit={handleGenerateGroqMultiDayNutrition}>
+              {/* NEW PARAMETER: Nutrition Plan Duration (Days) */}
+              <div style={{ background: 'rgba(245, 196, 0, 0.1)', padding: '14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--primary)', marginBottom: '16px' }}>
+                <SelectDropdown
+                  label="Nutrition Plan Duration (Days)"
+                  value={nutritionDurationDays}
+                  onChange={(e) => setNutritionDurationDays(e.target.value)}
+                  options={[
+                    { value: '1', label: '1 Day Quick Meal Plan' },
+                    { value: '3', label: '3 Days Meal Plan' },
+                    { value: '5', label: '5 Days Workweek Meal Plan' },
+                    { value: '7', label: '7 Days Complete Week Plan' },
+                    { value: '14', label: '14 Days Bi-Weekly Plan (Recommended)' },
+                    { value: '21', label: '21 Days Habit Transformation Plan' },
+                    { value: '30', label: '30 Days Full Monthly Nutrition Plan' },
+                    { value: 'custom', label: 'Custom Duration Days...' }
+                  ]}
+                />
 
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', fontWeight: '700', marginBottom: '4px' }}>
-                <span>Carbohydrates (Target 260g)</span>
-                <span style={{ color: 'var(--accent)' }}>{m?.carbs?.current}g</span>
-              </div>
-              <div style={{ height: '6px', background: 'var(--bg-card-alt)', borderRadius: 'var(--radius-full)' }}>
-                <div style={{ height: '100%', width: `${Math.min((m?.carbs?.current / 260) * 100, 100)}%`, background: 'var(--accent)', borderRadius: 'var(--radius-full)' }} />
-              </div>
-            </div>
+                {nutritionDurationDays === 'custom' && (
+                  <Input
+                    label="Enter Custom Duration (Days)"
+                    type="number"
+                    min="1"
+                    max="60"
+                    value={customDays}
+                    onChange={(e) => setCustomDays(e.target.value)}
+                    required
+                  />
+                )}
 
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', fontWeight: '700', marginBottom: '4px' }}>
-                <span>Healthy Fats (Target 75g)</span>
-                <span style={{ color: 'var(--success)' }}>{m?.fat?.current}g</span>
+                {/* Pre-Generation Breakdown Live Estimates */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', fontSize: '12px', fontWeight: '800', color: '#fff' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    🥗 <strong>{estimatedMealsCount}</strong> Planned Meals
+                  </span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--blue-accent)' }}>
+                    💧 <strong>{estimatedWaterLiters}L</strong> Hydration Goal
+                  </span>
+                </div>
               </div>
-              <div style={{ height: '6px', background: 'var(--bg-card-alt)', borderRadius: 'var(--radius-full)' }}>
-                <div style={{ height: '100%', width: `${Math.min((m?.fat?.current / 75) * 100, 100)}%`, background: 'var(--success)', borderRadius: 'var(--radius-full)' }} />
+
+              <SelectDropdown
+                label="Fitness & Body Goal"
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                options={[
+                  { value: 'Muscle Gain', label: 'Muscle Gain (Hypertrophy)' },
+                  { value: 'Lose Fat', label: 'Fat Loss & Deficit' },
+                  { value: 'Lean Bulk', label: 'Lean Bulk' },
+                  { value: 'Endurance', label: 'Endurance & Performance' }
+                ]}
+              />
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <SelectDropdown label="Diet Preference" value={dietType} onChange={(e) => setDietType(e.target.value)} options={[{ value: 'Vegetarian', label: 'Vegetarian' }, { value: 'Non-Vegetarian', label: 'Non-Vegetarian' }, { value: 'Vegan', label: 'Vegan' }, { value: 'Keto', label: 'Keto' }]} />
+                <SelectDropdown label="Cuisine Preference" value={cuisine} onChange={(e) => setCuisine(e.target.value)} options={[{ value: 'South Indian', label: 'South Indian' }, { value: 'North Indian', label: 'North Indian' }, { value: 'Mediterranean', label: 'Mediterranean' }, { value: 'Continental', label: 'Continental' }]} />
               </div>
-            </div>
-          </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <Input label="Target Calories (kcal)" type="number" value={calorieTarget} onChange={(e) => setCalorieTarget(e.target.value)} required />
+                <Input label="Target Protein (g)" type="number" value={proteinTarget} onChange={(e) => setProteinTarget(e.target.value)} required />
+              </div>
+
+              <SelectDropdown label="Budget" value={budget} onChange={(e) => setBudget(e.target.value)} options={[{ value: 'Low', label: 'Budget Friendly' }, { value: 'Medium', label: 'Moderate' }, { value: 'High', label: 'Premium / Organic' }]} />
+
+              <Button type="submit" variant="primary" fullWidth loading={generating} icon={Sparkles} style={{ marginTop: '14px' }}>
+                Generate {actualDays}-Day AI Plan & Grocery List
+              </Button>
+            </form>
+          </GlassCard>
         </div>
-      </GlassCard>
+      )}
 
-      {/* 2. Meal Cards Grid with Edit & Delete Controls */}
-      <div className="responsive-grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '20px' }}>
-        {mealCategories.map((type) => {
-          const mealList = mealsByType[type] || [];
-
-          return (
-            <GlassCard key={type} style={{ padding: '20px', height: '100%' }}>
-              <div style={{ marginBottom: '14px' }}>
-                <h3 style={{ fontSize: '16px', fontWeight: '800' }}>{type}</h3>
-              </div>
-
-              {mealList.length === 0 ? (
-                <div
-                  style={{
-                    fontSize: '12.5px',
-                    color: 'var(--text-dim)',
-                    fontStyle: 'italic',
-                    padding: '24px 10px',
-                    textAlign: 'center',
-                    border: '1px dashed var(--border-color)',
-                    borderRadius: 'var(--radius-md)'
-                  }}
-                >
-                  No {type} items logged
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {mealList.map((item, idx) => {
-                    const isDragOver = dragOverMealId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        draggable
-                        onDragStart={(e) => handleDragStart(e, item, idx)}
-                        onDragOver={(e) => handleDragOverItem(e, item)}
-                        onDragLeave={handleDragLeaveItem}
-                        onDrop={(e) => handleDropOnItem(e, item, idx)}
-                        style={{
-                          background: isDragOver ? 'rgba(245, 196, 0, 0.15)' : 'var(--bg-card-alt)',
-                          padding: '12px',
-                          borderRadius: 'var(--radius-md)',
-                          border: isDragOver ? '2px dashed var(--primary)' : '1px solid var(--border-color)',
-                          cursor: 'grab',
-                          userSelect: 'none',
-                          boxShadow: 'var(--shadow-sm)',
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <GripVertical size={14} color="var(--text-muted)" style={{ cursor: 'grab' }} />
-                            <div style={{ fontSize: '13.5px', fontWeight: '800' }}>{item.foodName}</div>
-                          </div>
-
-                          {/* Action Controls: Edit, Delete, Swap Up/Down */}
-                          <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                            <button
-                              title="Edit Meal"
-                              onClick={() => handleOpenEditModal(item)}
-                              style={{
-                                background: 'rgba(255, 255, 255, 0.08)',
-                                border: 'none',
-                                color: 'var(--primary)',
-                                borderRadius: 'var(--radius-xs)',
-                                padding: '3px 5px',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              <Pencil size={12} />
-                            </button>
-
-                            <button
-                              title="Delete Meal"
-                              onClick={() => handleDeleteMeal(item)}
-                              style={{
-                                background: 'rgba(239, 68, 68, 0.15)',
-                                border: 'none',
-                                color: 'var(--danger)',
-                                borderRadius: 'var(--radius-xs)',
-                                padding: '3px 5px',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              <Trash2 size={12} />
-                            </button>
-
-                            <button
-                              title={`Swap up within ${type}`}
-                              disabled={idx === 0}
-                              onClick={() => handleSwapWithinCategory(item, 'up', mealList)}
-                              style={{
-                                background: idx === 0 ? 'transparent' : 'rgba(255, 255, 255, 0.08)',
-                                border: 'none',
-                                color: idx === 0 ? 'var(--text-dim)' : 'var(--text-muted)',
-                                borderRadius: 'var(--radius-xs)',
-                                padding: '3px 5px',
-                                cursor: idx === 0 ? 'default' : 'pointer'
-                              }}
-                            >
-                              <ArrowUp size={12} />
-                            </button>
-                            <button
-                              title={`Swap down within ${type}`}
-                              disabled={idx === mealList.length - 1}
-                              onClick={() => handleSwapWithinCategory(item, 'down', mealList)}
-                              style={{
-                                background: idx === mealList.length - 1 ? 'transparent' : 'rgba(255, 255, 255, 0.08)',
-                                border: 'none',
-                                color: idx === mealList.length - 1 ? 'var(--text-dim)' : 'var(--text-muted)',
-                                borderRadius: 'var(--radius-xs)',
-                                padding: '3px 5px',
-                                cursor: idx === mealList.length - 1 ? 'default' : 'pointer'
-                              }}
-                            >
-                              <ArrowDown size={12} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div style={{ display: 'flex', gap: '10px', fontSize: '11.5px', color: 'var(--text-muted)', paddingLeft: '20px' }}>
-                          <span style={{ color: 'var(--primary)', fontWeight: '700' }}>{item.calories} kcal</span>
-                          <span>P: {item.proteinG}g</span>
-                          <span>C: {item.carbsG}g</span>
-                          <span>F: {item.fatG}g</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </GlassCard>
-          );
-        })}
-      </div>
+      {/* VIEW 3: AUTOMATED CATEGORIZED GROCERY LIST */}
+      {activeTab === 'grocery' && <GroceryListWidget groceryData={groceryData} />}
 
       {/* AI Log Meal Modal */}
-      <Modal isOpen={isLogMealOpen} onClose={() => setIsLogMealOpen(false)} title={`AI Log Meal for ${mealForm.mealType}`}>
-        <form onSubmit={handleAddMealSubmit}>
-          <SelectDropdown
-            label="Meal Type"
-            value={mealForm.mealType}
-            onChange={(e) => setMealForm({ ...mealForm, mealType: e.target.value })}
-            options={[
-              { value: 'Breakfast', label: 'Breakfast' },
-              { value: 'Lunch', label: 'Lunch' },
-              { value: 'Dinner', label: 'Dinner' },
-              { value: 'Snack', label: 'Snack' }
-            ]}
-          />
-
+      <Modal isOpen={isLogMealOpen} onClose={() => setIsLogMealOpen(false)} title={`Log Meal with AI — ${mealForm.mealType}`}>
+        <form onSubmit={handleLogMealSubmit}>
           <Input
             label="Enter Food Item Name & Quantity"
             placeholder="e.g., 3 scrambled eggs with toast and avocado OR 200g grilled chicken with rice"
@@ -666,47 +590,11 @@ export const Nutrition = () => {
             required
           />
 
-          <Button
-            type="button"
-            variant="secondary"
-            fullWidth
-            icon={BrainCircuit}
-            loading={isEstimating}
-            onClick={handleEstimateMacrosPreview}
-            style={{ marginBottom: '14px' }}
-          >
-            AI Recalculate Macros for New Name
-          </Button>
-
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            <Input
-              label="Calories (kcal)"
-              type="number"
-              value={mealForm.calories}
-              onChange={(e) => setMealForm({ ...mealForm, calories: e.target.value })}
-              required
-            />
-            <Input
-              label="Protein (g)"
-              type="number"
-              value={mealForm.proteinG}
-              onChange={(e) => setMealForm({ ...mealForm, proteinG: e.target.value })}
-              required
-            />
-            <Input
-              label="Carbs (g)"
-              type="number"
-              value={mealForm.carbsG}
-              onChange={(e) => setMealForm({ ...mealForm, carbsG: e.target.value })}
-              required
-            />
-            <Input
-              label="Fat (g)"
-              type="number"
-              value={mealForm.fatG}
-              onChange={(e) => setMealForm({ ...mealForm, fatG: e.target.value })}
-              required
-            />
+            <Input label="Calories (kcal)" type="number" value={mealForm.calories} onChange={(e) => setMealForm({ ...mealForm, calories: e.target.value })} required />
+            <Input label="Protein (g)" type="number" value={mealForm.proteinG} onChange={(e) => setMealForm({ ...mealForm, proteinG: e.target.value })} required />
+            <Input label="Carbs (g)" type="number" value={mealForm.carbsG} onChange={(e) => setMealForm({ ...mealForm, carbsG: e.target.value })} required />
+            <Input label="Fat (g)" type="number" value={mealForm.fatG} onChange={(e) => setMealForm({ ...mealForm, fatG: e.target.value })} required />
           </div>
 
           <Button type="submit" variant="primary" fullWidth style={{ marginTop: '14px' }}>

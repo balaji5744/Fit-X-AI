@@ -4,11 +4,16 @@ import { useToast } from '../components/ui/ToastNotification';
 import GlassCard from '../components/ui/GlassCard';
 import Button from '../components/ui/Button';
 import SelectDropdown from '../components/ui/SelectDropdown';
-import { Badge, Tag } from '../components/ui/Badge';
+import { Input } from '../components/ui/Input';
+import { Badge } from '../components/ui/Badge';
 import { SkeletonLoader, EmptyState } from '../components/ui/Tooltip';
 import ManualWorkoutModal from '../components/ManualWorkoutModal';
 import StreakCard from '../components/StreakCard';
 import WorkoutDetailsView from '../components/WorkoutDetailsView';
+import WorkoutCalendarView from '../components/WorkoutCalendarView';
+import TodaysWorkoutWidget from '../components/TodaysWorkoutWidget';
+import TomorrowPreviewWidget from '../components/TomorrowPreviewWidget';
+import SmartRescheduleModal from '../components/SmartRescheduleModal';
 import {
   Sparkles,
   Dumbbell,
@@ -17,26 +22,27 @@ import {
   Play,
   History,
   Filter,
-  CheckCircle2,
-  ChevronRight,
   Plus,
   Flame,
-  Award,
-  Layers,
+  Calendar,
+  Download,
   Trash2,
-  Pencil
+  CalendarDays,
+  Activity
 } from 'lucide-react';
 
 export const WorkoutPlanner = () => {
   const { addToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState('generator'); // 'generator' | 'workouts' | 'streak' | 'history'
+  const [activeTab, setActiveTab] = useState('generator'); // 'generator' | 'calendar' | 'streak' | 'history'
 
   // Groq AI Generator Parameters
   const [goal, setGoal] = useState('Muscle Gain');
   const [fitnessLevel, setFitnessLevel] = useState('Intermediate');
   const [equipment, setEquipment] = useState('Dumbbell');
   const [durationMinutes, setDurationMinutes] = useState(45);
+  const [planDurationDays, setPlanDurationDays] = useState('14'); // 3, 5, 7, 10, 14, 21, 30, custom
+  const [customDays, setCustomDays] = useState('12');
   const [targetMuscle, setTargetMuscle] = useState('Chest & Shoulders');
   const [injuries, setInjuries] = useState('');
   const [workoutStyle, setWorkoutStyle] = useState('Hypertrophy');
@@ -44,8 +50,15 @@ export const WorkoutPlanner = () => {
   // Generator Results & Workouts List
   const [workoutsList, setWorkoutsList] = useState([]);
   const [selectedWorkout, setSelectedWorkout] = useState(null);
+  const [activeMultiDayProgram, setActiveMultiDayProgram] = useState(null);
   const [generating, setGenerating] = useState(false);
   const [loadingWorkouts, setLoadingWorkouts] = useState(false);
+
+  // Calendar & Reschedule States
+  const [scheduleList, setScheduleList] = useState([]);
+  const [tomorrowPreview, setTomorrowPreview] = useState(null);
+  const [isRescheduleModalOpen, setIsRescheduleModalOpen] = useState(false);
+  const [missedItemToReschedule, setMissedItemToReschedule] = useState(null);
 
   // Manual Modal state
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
@@ -54,6 +67,11 @@ export const WorkoutPlanner = () => {
   const [streakData, setStreakData] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
   const [history, setHistory] = useState([]);
+
+  // Live Pre-Generation Estimates Calculation
+  const actualDays = planDurationDays === 'custom' ? Number(customDays) || 7 : Number(planDurationDays);
+  const estimatedWorkoutsCount = Math.round(actualDays * 0.72);
+  const estimatedRestCount = actualDays - estimatedWorkoutsCount;
 
   const fetchWorkouts = async () => {
     setLoadingWorkouts(true);
@@ -69,6 +87,19 @@ export const WorkoutPlanner = () => {
     } finally {
       setLoadingWorkouts(false);
     }
+  };
+
+  const fetchCalendarSchedule = async () => {
+    try {
+      const [calRes, tomRes] = await Promise.all([
+        apiService.fetchApi('/workouts/calendar').catch(() => null),
+        apiService.fetchApi('/workouts/calendar/tomorrow').catch(() => null)
+      ]);
+
+      if (calRes?.data) setScheduleList(calRes.data);
+      if (calRes?.activeProgram) setActiveMultiDayProgram(calRes.activeProgram);
+      if (tomRes?.data) setTomorrowPreview(tomRes.data);
+    } catch (err) {}
   };
 
   const fetchStreakAndRecommendations = async () => {
@@ -92,6 +123,7 @@ export const WorkoutPlanner = () => {
 
   useEffect(() => {
     fetchWorkouts();
+    fetchCalendarSchedule();
     fetchStreakAndRecommendations();
   }, []);
 
@@ -106,16 +138,23 @@ export const WorkoutPlanner = () => {
           fitnessLevel,
           equipment,
           durationMinutes,
+          planDurationDays: actualDays,
           targetMuscle,
           injuries,
           workoutStyle
         })
       });
 
-      const newWorkout = res.data;
+      const responseData = res.data;
+      const newWorkout = responseData.workoutPlan || responseData;
+      const multiDayProg = responseData.multiDayProgram;
+
       setWorkoutsList((prev) => [newWorkout, ...prev]);
       setSelectedWorkout(newWorkout);
-      addToast('⚡ Groq AI Workout generated successfully!', 'success');
+      if (multiDayProg) setActiveMultiDayProgram(multiDayProg);
+
+      fetchCalendarSchedule();
+      addToast(`⚡ Groq AI ${actualDays}-Day Program generated & populated in calendar!`, 'success');
     } catch (err) {
       addToast(err.message || 'Failed to generate AI workout', 'error');
     } finally {
@@ -137,6 +176,25 @@ export const WorkoutPlanner = () => {
     } catch (err) {
       addToast('Failed to save manual workout', 'error');
     }
+  };
+
+  const handleRescheduleAction = async (action) => {
+    try {
+      await apiService.fetchApi('/workouts/calendar/reschedule', {
+        method: 'POST',
+        body: JSON.stringify({ action, targetDate: missedItemToReschedule?.date })
+      });
+      addToast(`Workout schedule updated (${action})!`, 'success');
+      fetchCalendarSchedule();
+      setIsRescheduleModalOpen(false);
+    } catch (err) {
+      addToast('Failed to reschedule workout', 'error');
+    }
+  };
+
+  const handleExportIcs = () => {
+    window.open(`${apiService.getBaseUrl ? apiService.getBaseUrl() : 'http://localhost:5000/api/v1'}/workouts/calendar/export-ics`, '_blank');
+    addToast('📥 iCal calendar file exported!', 'success');
   };
 
   const handleDeleteWorkout = async (id, e) => {
@@ -165,6 +223,7 @@ export const WorkoutPlanner = () => {
 
       addToast('🏆 Workout completed! Streak updated.', 'success');
       fetchStreakAndRecommendations();
+      fetchCalendarSchedule();
       setSelectedWorkout(null);
       setActiveTab('streak');
     } catch (err) {
@@ -192,12 +251,12 @@ export const WorkoutPlanner = () => {
   return (
     <div style={{ width: '100%', padding: '24px 24px 60px' }} className="page-fade-enter">
       {/* Header Bar & Action Controls */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '28px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
         <div>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--primary)', fontSize: '11.5px', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '6px' }}>
-            <Sparkles size={14} /> GROQ AI WORKOUT ARCHITECT & TRACKER
+            <Sparkles size={14} /> MULTI-DAY AI PROGRAM BUILDER & CALENDAR
           </div>
-          <h1 style={{ fontSize: '28px', fontWeight: '800' }}>AI Workout Planner & Player</h1>
+          <h1 style={{ fontSize: '28px', fontWeight: '800' }}>AI Workout Planner & Program Scheduler</h1>
         </div>
 
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
@@ -205,7 +264,7 @@ export const WorkoutPlanner = () => {
             Create Manually
           </Button>
 
-          {/* Navigation View Segmented Switcher */}
+          {/* View Switcher */}
           <div style={{ display: 'flex', background: 'var(--bg-card-alt)', padding: '4px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
             <button
               onClick={() => setActiveTab('generator')}
@@ -223,7 +282,29 @@ export const WorkoutPlanner = () => {
                 gap: '6px'
               }}
             >
-              <Dumbbell size={14} /> AI Builder
+              <Dumbbell size={14} /> Program Builder
+            </button>
+
+            <button
+              onClick={() => {
+                setActiveTab('calendar');
+                fetchCalendarSchedule();
+              }}
+              style={{
+                padding: '8px 14px',
+                borderRadius: 'var(--radius-sm)',
+                border: 'none',
+                background: activeTab === 'calendar' ? 'var(--primary)' : 'transparent',
+                color: activeTab === 'calendar' ? '#000' : 'var(--text-muted)',
+                fontSize: '12.5px',
+                fontWeight: '700',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+            >
+              <Calendar size={14} /> Calendar ({actualDays}d)
             </button>
 
             <button
@@ -270,143 +351,122 @@ export const WorkoutPlanner = () => {
         </div>
       </div>
 
-      {/* Groq AI Recommendations Header Banner */}
-      {recommendations.length > 0 && activeTab === 'generator' && (
-        <GlassCard style={{ padding: '16px 20px', marginBottom: '24px', background: 'linear-gradient(135deg, rgba(245, 196, 0, 0.12), rgba(16, 16, 16, 0.95))', border: '1px solid var(--primary)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-            <Sparkles size={16} color="var(--primary)" />
-            <span style={{ fontSize: '12px', fontWeight: '800', color: 'var(--primary)', textTransform: 'uppercase' }}>
-              GROQ AI PERSONALIZED WORKOUT INSIGHTS
-            </span>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
-            {recommendations.map((rec) => (
-              <div key={rec.id} style={{ background: 'var(--bg-card-alt)', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '12px', fontWeight: '800', color: '#fff', marginBottom: '2px' }}>{rec.title}</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{rec.description}</div>
-              </div>
-            ))}
-          </div>
-        </GlassCard>
-      )}
+      {/* Feature 3 & 4: Today's Workout Widget & Tomorrow Preview Grid */}
+      <div className="responsive-grid-split" style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: '20px', marginBottom: '28px' }}>
+        <TodaysWorkoutWidget
+          workout={selectedWorkout}
+          onStart={() => setActiveTab('details')}
+          onSkip={() => handleRescheduleAction('skip')}
+          onReschedule={() => { setMissedItemToReschedule(scheduleList[0]); setIsRescheduleModalOpen(true); }}
+          onReplaceWithAi={handleGenerateGroqWorkout}
+          onMarkComplete={() => handleRescheduleAction('complete')}
+        />
+        <TomorrowPreviewWidget previewData={tomorrowPreview} />
+      </div>
 
-      {/* VIEW 1: AI Generator & Workout Cards List */}
+      {/* VIEW 1: Multi-Day Program AI Generator & Workouts List */}
       {activeTab === 'generator' && (
-        <div className="responsive-grid-split" style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '24px' }}>
+        <div className="responsive-grid-split" style={{ display: 'grid', gridTemplateColumns: '1.1fr 1.4fr', gap: '24px' }}>
           {/* Form Column */}
           <GlassCard style={{ padding: '24px' }}>
-            <h3 style={{ fontSize: '16px', fontWeight: '800', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Filter size={18} color="var(--primary)" /> Groq AI Generator Parameters
+            <h3 style={{ fontSize: '16px', fontWeight: '800', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Filter size={18} color="var(--primary)" /> Groq AI Program Generator Parameters
             </h3>
 
             <form onSubmit={handleGenerateGroqWorkout}>
+              {/* NEW PARAMETER: Workout Plan Duration (Days) */}
+              <div style={{ background: 'rgba(245, 196, 0, 0.1)', padding: '14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--primary)', marginBottom: '16px' }}>
+                <SelectDropdown
+                  label="Workout Plan Duration (Days)"
+                  value={planDurationDays}
+                  onChange={(e) => setPlanDurationDays(e.target.value)}
+                  options={[
+                    { value: '3', label: '3 Days Quick Program' },
+                    { value: '5', label: '5 Days Weekly Program' },
+                    { value: '7', label: '7 Days Complete Week' },
+                    { value: '10', label: '10 Days Intensive Program' },
+                    { value: '14', label: '14 Days Bi-Weekly Program (Recommended)' },
+                    { value: '21', label: '21 Days Habit Building Program' },
+                    { value: '30', label: '30 Days Full Monthly Program (Includes Deload)' },
+                    { value: 'custom', label: 'Custom Duration Days...' }
+                  ]}
+                />
+
+                {planDurationDays === 'custom' && (
+                  <Input
+                    label="Enter Custom Duration (Days)"
+                    type="number"
+                    min="1"
+                    max="60"
+                    value={customDays}
+                    onChange={(e) => setCustomDays(e.target.value)}
+                    required
+                  />
+                )}
+
+                {/* Pre-Generation Breakdown Live Estimates */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', fontSize: '12px', fontWeight: '800', color: '#fff' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    🏋️ <strong>{estimatedWorkoutsCount}</strong> Workout Sessions
+                  </span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--text-muted)' }}>
+                    🌙 <strong>{estimatedRestCount}</strong> Rest & Recovery Days
+                  </span>
+                </div>
+              </div>
+
               <SelectDropdown
                 label="Fitness Goal"
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
                 options={[
                   { value: 'Muscle Gain', label: 'Muscle Gain (Hypertrophy)' },
-                  { value: 'Weight Loss', label: 'Weight Loss & Calorie Burn' },
-                  { value: 'Strength', label: 'Raw Strength (Powerlifting)' },
-                  { value: 'Endurance', label: 'Endurance & Conditioning' },
-                  { value: 'General Fitness', label: 'General Fitness & Tone' }
+                  { value: 'Lose Fat', label: 'Fat Loss & Weight Management' },
+                  { value: 'Build Strength', label: 'Raw Strength' },
+                  { value: 'Endurance', label: 'Endurance & Conditioning' }
                 ]}
               />
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <SelectDropdown
-                  label="Fitness Level"
-                  value={fitnessLevel}
-                  onChange={(e) => setFitnessLevel(e.target.value)}
-                  options={[
-                    { value: 'Beginner', label: 'Beginner' },
-                    { value: 'Intermediate', label: 'Intermediate' },
-                    { value: 'Advanced', label: 'Advanced' }
-                  ]}
-                />
-
-                <SelectDropdown
-                  label="Workout Style"
-                  value={workoutStyle}
-                  onChange={(e) => setWorkoutStyle(e.target.value)}
-                  options={[
-                    { value: 'Hypertrophy', label: 'Hypertrophy' },
-                    { value: 'HIIT & Core', label: 'HIIT & Core' },
-                    { value: 'Calisthenics', label: 'Calisthenics' },
-                    { value: 'Strength', label: 'Strength' }
-                  ]}
-                />
+                <SelectDropdown label="Experience Level" value={fitnessLevel} onChange={(e) => setFitnessLevel(e.target.value)} options={[{ value: 'Beginner', label: 'Beginner' }, { value: 'Intermediate', label: 'Intermediate' }, { value: 'Advanced', label: 'Advanced' }]} />
+                <SelectDropdown label="Session Duration" value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))} options={[{ value: 30, label: '30 Minutes' }, { value: 45, label: '45 Minutes' }, { value: 60, label: '60 Minutes' }, { value: 90, label: '90 Minutes' }]} />
               </div>
 
-              <SelectDropdown
-                label="Target Muscle Group"
-                value={targetMuscle}
-                onChange={(e) => setTargetMuscle(e.target.value)}
-                options={[
-                  { value: 'Chest & Shoulders', label: 'Chest & Shoulders' },
-                  { value: 'Back & Biceps', label: 'Back & Biceps' },
-                  { value: 'Legs & Core', label: 'Legs & Core' },
-                  { value: 'Full Body', label: 'Full Body' },
-                  { value: 'Arms & Abs', label: 'Arms & Abs' }
-                ]}
-              />
+              <SelectDropdown label="Target Muscle Priority" value={targetMuscle} onChange={(e) => setTargetMuscle(e.target.value)} options={[{ value: 'Chest & Shoulders', label: 'Chest & Shoulders' }, { value: 'Back & Biceps', label: 'Back & Biceps' }, { value: 'Legs & Core', label: 'Legs & Core' }, { value: 'Full Body', label: 'Full Body' }]} />
+              <SelectDropdown label="Available Equipment" value={equipment} onChange={(e) => setEquipment(e.target.value)} options={[{ value: 'Dumbbell', label: 'Dumbbells' }, { value: 'Barbell', label: 'Barbell' }, { value: 'Cable Machine', label: 'Cables & Gym' }, { value: 'Bodyweight', label: 'Bodyweight Only' }]} />
 
-              <SelectDropdown
-                label="Available Equipment"
-                value={equipment}
-                onChange={(e) => setEquipment(e.target.value)}
-                options={[
-                  { value: 'Dumbbell', label: 'Dumbbells' },
-                  { value: 'Barbell', label: 'Barbell & Gym Rack' },
-                  { value: 'Cable Machine', label: 'Cable Machines' },
-                  { value: 'Bodyweight', label: 'Bodyweight Only' }
-                ]}
-              />
-
-              <div style={{ marginBottom: '16px' }}>
-                <label style={{ fontSize: '12px', fontWeight: '700', color: 'var(--text-muted)', display: 'block', marginBottom: '6px' }}>
-                  Target Duration: <strong>{durationMinutes} mins</strong>
-                </label>
-                <input
-                  type="range"
-                  min="15"
-                  max="90"
-                  step="5"
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(e.target.value)}
-                  style={{ width: '100%' }}
-                />
-              </div>
-
-              <div style={{ marginBottom: '20px' }}>
-                <label style={{ fontSize: '12px', fontWeight: '700', color: 'var(--text-muted)', display: 'block', marginBottom: '6px' }}>
-                  Injuries / Limitations (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Right shoulder impingement"
-                  value={injuries}
-                  onChange={(e) => setInjuries(e.target.value)}
-                  style={{ width: '100%', background: 'var(--bg-card-alt)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '10px', color: '#fff', fontSize: '13px', outline: 'none' }}
-                />
-              </div>
-
-              <Button type="submit" variant="primary" fullWidth loading={generating} icon={Sparkles}>
-                Generate Routine with Groq AI
+              <Button type="submit" variant="primary" fullWidth loading={generating} icon={Sparkles} style={{ marginTop: '14px' }}>
+                Generate {actualDays}-Day AI Program & Schedule
               </Button>
             </form>
           </GlassCard>
 
-          {/* Workouts List Column */}
+          {/* Workouts List & Active Program Overview Column */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ fontSize: '18px', fontWeight: '800' }}>Your Created Workouts ({workoutsList.length})</h3>
-            </div>
+            {activeMultiDayProgram && (
+              <GlassCard style={{ padding: '20px', background: 'linear-gradient(135deg, rgba(245, 196, 0, 0.12), rgba(16, 16, 16, 0.95))', border: '1px solid var(--primary)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <Badge variant="primary">ACTIVE {activeMultiDayProgram.totalDays || actualDays}-DAY PROGRAM</Badge>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Groq AI Generated</span>
+                </div>
+                <h3 style={{ fontSize: '18px', fontWeight: '900', color: '#fff', margin: '4px 0 8px' }}>
+                  {activeMultiDayProgram.planTitle || `${actualDays}-Day ${goal} AI Program`}
+                </h3>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '12px' }}>
+                  Focus: {Array.isArray(activeMultiDayProgram.weeklyFocus) ? activeMultiDayProgram.weeklyFocus.join(' • ') : 'Hypertrophy & Recovery'}
+                </div>
+                <Button size="sm" variant="secondary" icon={CalendarDays} onClick={() => setActiveTab('calendar')}>
+                  Open Calendar Program View
+                </Button>
+              </GlassCard>
+            )}
+
+            <h3 style={{ fontSize: '18px', fontWeight: '800' }}>Your Program Routines ({workoutsList.length})</h3>
 
             {loadingWorkouts ? (
               <SkeletonLoader height="160px" borderRadius="var(--radius-lg)" />
             ) : workoutsList.length === 0 ? (
-              <EmptyState title="No Workouts Found" description="Generate a workout with Groq AI or create one manually!" />
+              <EmptyState title="No Workouts Found" description="Generate a multi-day program with Groq AI or create one manually!" />
             ) : (
               workoutsList.map((w) => (
                 <GlassCard
@@ -426,29 +486,14 @@ export const WorkoutPlanner = () => {
                       <h4 style={{ fontSize: '16px', fontWeight: '800' }}>{w.title}</h4>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <button
-                        title="Delete Workout"
-                        onClick={(e) => handleDeleteWorkout(w.id, e)}
-                        style={{ background: 'rgba(239, 68, 68, 0.15)', border: 'none', color: 'var(--danger)', borderRadius: '4px', padding: '4px 6px', cursor: 'pointer' }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                    <button title="Delete Workout" onClick={(e) => handleDeleteWorkout(w.id, e)} style={{ background: 'rgba(239, 68, 68, 0.15)', border: 'none', color: 'var(--danger)', borderRadius: '4px', padding: '4px 6px', cursor: 'pointer' }}>
+                      <Trash2 size={14} />
+                    </button>
                   </div>
 
-                  <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', marginBottom: '14px' }}>{w.description}</p>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: 'var(--text-muted)' }}>
-                    <div style={{ display: 'flex', gap: '14px' }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><Clock size={14} color="var(--primary)" /> {w.durationMinutes} mins</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><Flame size={14} color="var(--accent)" /> {w.estimatedCalories} kcal</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><Dumbbell size={14} color="var(--success)" /> {w.exercises?.length || 4} exercises</span>
-                    </div>
-
-                    <Button size="sm" variant="primary" icon={Play}>
-                      Open Details
-                    </Button>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: 'var(--text-muted)', marginTop: '10px' }}>
+                    <span>{w.durationMinutes} mins • {w.estimatedCalories} kcal • {w.exercises?.length || 4} exercises</span>
+                    <Button size="sm" variant="primary" icon={Play}>Open Details</Button>
                   </div>
                 </GlassCard>
               ))
@@ -457,18 +502,23 @@ export const WorkoutPlanner = () => {
         </div>
       )}
 
-      {/* VIEW 2: Streak & Milestones Tab */}
-      {activeTab === 'streak' && (
-        <StreakCard streakData={streakData} />
+      {/* VIEW 2: INTERACTIVE CALENDAR VIEW */}
+      {activeTab === 'calendar' && (
+        <WorkoutCalendarView
+          scheduleList={scheduleList}
+          onSelectDate={(item) => addToast(`Selected ${item.dayName} (${item.workoutTitle})`, 'info')}
+          onReschedule={(item) => { setMissedItemToReschedule(item); setIsRescheduleModalOpen(true); }}
+          onExportIcs={handleExportIcs}
+        />
       )}
 
-      {/* VIEW 3: Workout History Log */}
+      {/* VIEW 3: STREAK TAB */}
+      {activeTab === 'streak' && <StreakCard streakData={streakData} />}
+
+      {/* VIEW 4: HISTORY TAB */}
       {activeTab === 'history' && (
         <GlassCard style={{ padding: '24px' }}>
-          <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <History size={18} color="var(--primary)" /> Completed Session History
-          </h3>
-
+          <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '16px' }}>Completed Session History</h3>
           {history.length === 0 ? (
             <EmptyState title="No History Logged Yet" description="Complete a workout session to log your completed workouts here." />
           ) : (
@@ -477,20 +527,9 @@ export const WorkoutPlanner = () => {
                 <div key={sess.id} style={{ background: 'var(--bg-card-alt)', padding: '14px 18px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <div style={{ fontSize: '14px', fontWeight: '800', color: '#fff' }}>Completed Session #{sess.id.substring(0, 8)}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      Completed on {new Date(sess.completedAt || Date.now()).toLocaleDateString()}
-                    </div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Completed on {new Date(sess.completedAt || Date.now()).toLocaleDateString()}</div>
                   </div>
-                  <div style={{ display: 'flex', gap: '16px', textAlign: 'right' }}>
-                    <div>
-                      <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>DURATION</div>
-                      <div style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)' }}>{Math.round(sess.durationSeconds / 60)} mins</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>CALORIES</div>
-                      <div style={{ fontSize: '14px', fontWeight: '800', color: 'var(--accent)' }}>{sess.caloriesBurned} kcal</div>
-                    </div>
-                  </div>
+                  <div style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)' }}>{Math.round(sess.durationSeconds / 60)} mins</div>
                 </div>
               ))}
             </div>
@@ -499,10 +538,14 @@ export const WorkoutPlanner = () => {
       )}
 
       {/* Manual Workout Builder Modal */}
-      <ManualWorkoutModal
-        isOpen={isManualModalOpen}
-        onClose={() => setIsManualModalOpen(false)}
-        onSave={handleSaveManualWorkout}
+      <ManualWorkoutModal isOpen={isManualModalOpen} onClose={() => setIsManualModalOpen(false)} onSave={handleSaveManualWorkout} />
+
+      {/* Missed Workout Assistant Modal */}
+      <SmartRescheduleModal
+        isOpen={isRescheduleModalOpen}
+        onClose={() => setIsRescheduleModalOpen(false)}
+        missedItem={missedItemToReschedule}
+        onExecuteAction={handleRescheduleAction}
       />
     </div>
   );

@@ -8,6 +8,7 @@ import AiCoach from './pages/AiCoach';
 import ProfileSettings from './pages/ProfileSettings';
 import LandingPage from './pages/LandingPage';
 import Sidebar from './components/Sidebar';
+import OnboardingWizard from './components/OnboardingWizard';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './components/ui/ToastNotification';
 import Modal from './components/ui/Modal';
@@ -21,7 +22,7 @@ import './styles/animations.css';
 const MainApp = () => {
   const { user, isAuthenticated, updateProfile } = useAuth();
   const [currentRoute, setCurrentRoute] = useState('dashboard');
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
   useEffect(() => {
@@ -30,22 +31,12 @@ const MainApp = () => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const [profileForm, setProfileForm] = useState({
-    name: user?.name || '',
-    age: user?.age || 26,
-    height: user?.height || 178,
-    weight: user?.weight || 74,
-    fitnessGoal: user?.fitnessGoal || 'hypertrophy',
-    fitnessLevel: user?.fitnessLevel || 'intermediate'
-  });
-
-  const handleUpdateProfile = async (e) => {
-    e.preventDefault();
-    try {
-      await updateProfile(profileForm);
-      setIsProfileModalOpen(false);
-    } catch (err) {}
-  };
+  // Trigger Phase 1 Onboarding Wizard if user has not completed onboarding
+  useEffect(() => {
+    if (user && user.hasCompletedOnboarding === false) {
+      setIsOnboardingOpen(true);
+    }
+  }, [user]);
 
   return (
     <div className="app-container" style={{ minHeight: '100vh', background: 'var(--bg-main)', color: 'var(--text-main)' }}>
@@ -64,6 +55,7 @@ const MainApp = () => {
               <Dashboard
                 onNavigateToWorkout={() => setCurrentRoute('workouts')}
                 onNavigateToAnalytics={() => setCurrentRoute('analytics')}
+                onOpenOnboarding={() => setIsOnboardingOpen(true)}
               />
             )}
             {currentRoute === 'workouts' && <WorkoutPlanner />}
@@ -73,38 +65,20 @@ const MainApp = () => {
             {currentRoute === 'ai-coach' && <AiCoach />}
             {currentRoute === 'profile-settings' && <ProfileSettings />}
           </main>
+
+          {/* Phase 1 Essential Onboarding Wizard */}
+          <OnboardingWizard
+            isOpen={isOnboardingOpen}
+            onClose={() => setIsOnboardingOpen(false)}
+            onFinish={() => setCurrentRoute('dashboard')}
+          />
         </div>
       )}
-
-      {/* Profile Edit Modal */}
-      <Modal isOpen={isProfileModalOpen} onClose={() => setIsProfileModalOpen(false)} title="Edit User Profile & Metrics">
-        <form onSubmit={handleUpdateProfile}>
-          <Input label="Full Name" value={profileForm.name} onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })} />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
-            <Input label="Age" type="number" value={profileForm.age} onChange={(e) => setProfileForm({ ...profileForm, age: e.target.value })} />
-            <Input label="Height (cm)" type="number" value={profileForm.height} onChange={(e) => setProfileForm({ ...profileForm, height: e.target.value })} />
-            <Input label="Weight (kg)" type="number" value={profileForm.weight} onChange={(e) => setProfileForm({ ...profileForm, weight: e.target.value })} />
-          </div>
-          <SelectDropdown
-            label="Fitness Goal"
-            value={profileForm.fitnessGoal}
-            onChange={(e) => setProfileForm({ ...profileForm, fitnessGoal: e.target.value })}
-            options={[
-              { value: 'hypertrophy', label: 'Muscle Building' },
-              { value: 'fatloss', label: 'Fat Loss' },
-              { value: 'endurance', label: 'Endurance' }
-            ]}
-          />
-          <Button type="submit" variant="primary" fullWidth style={{ marginTop: '14px' }}>
-            Save Changes
-          </Button>
-        </form>
-      </Modal>
     </div>
   );
 };
 
-function App() {
+export default function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
@@ -115,5 +89,3 @@ function App() {
     </ErrorBoundary>
   );
 }
-
-export default App;

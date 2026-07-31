@@ -1,5 +1,5 @@
 import prisma from '../database/prisma.js';
-import { calculateFoodMacrosWithAi } from '../services/aiNutrition.service.js';
+import { calculateFoodMacrosWithAi, generateGroqMultiDayNutrition } from '../services/aiNutrition.service.js';
 
 // In-Memory Nutrition Store for dev fallback
 export const defaultMeals = [
@@ -11,6 +11,7 @@ export const defaultMeals = [
 
 let currentWaterMl = 2250;
 const targetWaterMl = 3000;
+export let activeMultiDayNutritionProgram = null;
 
 export const getNutritionSummary = async (req, res, next) => {
   try {
@@ -33,18 +34,75 @@ export const getNutritionSummary = async (req, res, next) => {
 
     const summary = {
       macros: {
-        calories: { current: Math.round(totalCalories), target: 2400, unit: 'kcal' },
-        protein: { current: Math.round(totalProtein), target: 180, unit: 'g' },
-        carbs: { current: Math.round(totalCarbs), target: 260, unit: 'g' },
-        fat: { current: Math.round(totalFat), target: 75, unit: 'g' }
+        calories: { current: Math.round(totalCalories), target: activeMultiDayNutritionProgram?.dailyCalories || 2400, unit: 'kcal' },
+        protein: { current: Math.round(totalProtein), target: activeMultiDayNutritionProgram?.dailyProtein || 180, unit: 'g' },
+        carbs: { current: Math.round(totalCarbs), target: activeMultiDayNutritionProgram?.dailyCarbs || 260, unit: 'g' },
+        fat: { current: Math.round(totalFat), target: activeMultiDayNutritionProgram?.dailyFat || 75, unit: 'g' }
       },
       water: { currentMl: currentWaterMl, targetMl: targetWaterMl, unit: 'L' },
-      meals: allMeals
+      meals: allMeals,
+      activeProgram: activeMultiDayNutritionProgram
     };
 
     res.status(200).json({
       status: 'success',
       data: summary
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Generate Groq AI Multi-Day Nutrition Program & Categorized Grocery List
+export const generateMultiDayNutritionPlan = async (req, res, next) => {
+  try {
+    const { nutritionDurationDays = 14 } = req.body;
+
+    const programData = await generateGroqMultiDayNutrition(req.body, req.user);
+    activeMultiDayNutritionProgram = {
+      ...programData,
+      planDuration: Number(nutritionDurationDays),
+      totalPlannedDays: Number(nutritionDurationDays),
+      startDate: new Date().toISOString().split('T')[0],
+      endDate: new Date(Date.now() + nutritionDurationDays * 86400000).toISOString().split('T')[0]
+    };
+
+    res.status(200).json({
+      status: 'success',
+      message: `⚡ ${nutritionDurationDays}-Day Multi-Day Nutrition Plan & Grocery List generated with Groq AI!`,
+      data: activeMultiDayNutritionProgram
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Get Multi-Day Nutrition Calendar
+export const getNutritionCalendar = async (req, res, next) => {
+  try {
+    if (!activeMultiDayNutritionProgram) {
+      activeMultiDayNutritionProgram = await generateGroqMultiDayNutrition({ nutritionDurationDays: 14 }, req.user);
+    }
+
+    res.status(200).json({
+      status: 'success',
+      data: activeMultiDayNutritionProgram.schedule || []
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Get Categorized Grocery List
+export const getGroceryList = async (req, res, next) => {
+  try {
+    if (!activeMultiDayNutritionProgram) {
+      activeMultiDayNutritionProgram = await generateGroqMultiDayNutrition({ nutritionDurationDays: 14 }, req.user);
+    }
+
+    res.status(200).json({
+      status: 'success',
+      data: activeMultiDayNutritionProgram.groceryList || {}
     });
   } catch (error) {
     next(error);
@@ -79,7 +137,6 @@ export const logMeal = async (req, res, next) => {
 
     let finalMacros = { calories, proteinG, carbsG, fatG };
 
-    // Auto-calculate via AI if any macro is missing
     if (!calories || !proteinG) {
       const aiEstimated = await calculateFoodMacrosWithAi(foodName);
       finalMacros = {
@@ -95,38 +152,25 @@ export const logMeal = async (req, res, next) => {
     if (prisma) {
       try {
         let userId = req.user?.userId;
-
         if (!userId) {
           const firstUser = await prisma.user.findFirst();
-          if (firstUser) {
-            userId = firstUser.id;
-          } else {
-            const tempUser = await prisma.user.create({
-              data: {
-                email: `athlete_${Date.now()}@fitai.pro`,
-                password: 'hashed_placeholder',
-                name: 'FitAI Athlete',
-                role: 'USER'
-              }
-            });
-            userId = tempUser.id;
-          }
+          userId = firstUser?.id;
         }
 
-        newMeal = await prisma.meal.create({
-          data: {
-            userId,
-            mealType,
-            foodName: foodName.trim(),
-            calories: Number(finalMacros.calories),
-            proteinG: Number(finalMacros.proteinG),
-            carbsG: Number(finalMacros.carbsG),
-            fatG: Number(finalMacros.fatG)
-          }
-        });
-      } catch (dbErr) {
-        console.warn('⚠️ Error saving meal to Prisma DB, using dev store fallback:', dbErr.message);
-      }
+        if (userId) {
+          newMeal = await prisma.meal.create({
+            data: {
+              userId,
+              mealType,
+              foodName: foodName.trim(),
+              calories: Number(finalMacros.calories),
+              proteinG: Number(finalMacros.proteinG),
+              carbsG: Number(finalMacros.carbsG),
+              fatG: Number(finalMacros.fatG)
+            }
+          });
+        }
+      } catch (err) {}
     }
 
     if (!newMeal) {
@@ -228,25 +272,6 @@ export const logWater = async (req, res, next) => {
   try {
     const { amountMl = 250 } = req.body;
     currentWaterMl += Number(amountMl);
-
-    if (prisma) {
-      try {
-        let userId = req.user?.userId;
-        if (!userId) {
-          const firstUser = await prisma.user.findFirst();
-          userId = firstUser?.id;
-        }
-
-        if (userId) {
-          await prisma.waterLog.create({
-            data: {
-              userId,
-              amountMl: Number(amountMl)
-            }
-          });
-        }
-      } catch (err) {}
-    }
 
     res.status(200).json({
       status: 'success',

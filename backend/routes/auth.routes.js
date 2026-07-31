@@ -1,6 +1,6 @@
 import express from 'express';
 import { body } from 'express-validator';
-import { register, login, getMe, refreshToken, logout, updateProfile } from '../controllers/auth.controller.js';
+import { register, login, getMe, refreshToken, logout, updateProfile, completeOnboarding } from '../controllers/auth.controller.js';
 import { validateRequest } from '../middleware/validation.middleware.js';
 import { authenticateToken } from '../middleware/auth.middleware.js';
 
@@ -32,5 +32,6 @@ router.post('/logout', logout);
 
 router.get('/me', authenticateToken, getMe);
 router.put('/profile', authenticateToken, updateProfile);
+router.post('/onboarding', authenticateToken, completeOnboarding);
 
 export default router;

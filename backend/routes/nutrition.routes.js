@@ -6,7 +6,10 @@ import {
   deleteMeal,
   logWater,
   getShoppingList,
-  estimateFoodMacros
+  estimateFoodMacros,
+  generateMultiDayNutritionPlan,
+  getNutritionCalendar,
+  getGroceryList
 } from '../controllers/nutrition.controller.js';
 
 const router = express.Router();
@@ -18,5 +21,10 @@ router.put('/meals/:id', updateMeal);
 router.delete('/meals/:id', deleteMeal);
 router.post('/log-water', logWater);
 router.get('/shopping-list', getShoppingList);
+
+// Multi-Day Nutrition Plan & Grocery List Routes
+router.post('/generate-plan', generateMultiDayNutritionPlan);
+router.get('/calendar', getNutritionCalendar);
+router.get('/grocery-list', getGroceryList);
 
 export default router;

@@ -1,5 +1,8 @@
 import prisma from '../database/prisma.js';
-import { generateGroqWorkoutPlan, generateGroqRecommendations } from '../services/groqWorkout.service.js';
+import { generateGroqWorkoutPlan, generateGroqMultiDayProgram, generateGroqRecommendations } from '../services/groqWorkout.service.js';
+import { callGroqAi } from '../services/groqClient.service.js';
+import { buildWeeklySchedulePrompt } from '../services/aiPromptTemplates.js';
+import { generateIcalFeed } from '../services/calendarSync.service.js';
 
 // In-Memory Workout & Session Store
 const exerciseDatabase = [
@@ -15,8 +18,10 @@ const exerciseDatabase = [
 
 export const inMemoryWorkouts = new Map();
 export const inMemorySessions = [];
+export const inMemoryScheduleMap = new Map();
+export let activeMultiDayProgram = null;
 
-// Seed default initial workout if empty
+// Seed initial default workout
 if (inMemoryWorkouts.size === 0) {
   const defaultWorkout = {
     id: 'w_default_1',
@@ -41,44 +46,58 @@ if (inMemoryWorkouts.size === 0) {
   inMemoryWorkouts.set(defaultWorkout.id, defaultWorkout);
 }
 
-// 1. Generate Workout via Groq AI
+// 1. Generate Workout / Multi-Day Program via Groq AI
 export const generateGroqWorkout = async (req, res, next) => {
   try {
-    const workoutPlan = await generateGroqWorkoutPlan(req.body);
+    const { planDurationDays = 14 } = req.body;
 
-    if (prisma) {
-      try {
-        let userId = req.user?.userId;
-        if (!userId) {
-          const firstUser = await prisma.user.findFirst().catch(() => null);
-          userId = firstUser?.id;
-        }
+    // Generate Multi-Day Program if planDurationDays specified
+    const programData = await generateGroqMultiDayProgram(req.body, req.user);
+    activeMultiDayProgram = {
+      ...programData,
+      planDuration: Number(planDurationDays),
+      totalPlannedDays: Number(planDurationDays),
+      scheduleStartDate: new Date().toISOString().split('T')[0],
+      scheduleEndDate: new Date(Date.now() + planDurationDays * 86400000).toISOString().split('T')[0]
+    };
 
-        if (userId) {
-          const dbWorkout = await prisma.workout.create({
-            data: {
-              title: workoutPlan.title,
-              description: workoutPlan.description,
-              goal: workoutPlan.goal,
-              difficulty: workoutPlan.difficulty,
-              durationMinutes: workoutPlan.durationMinutes,
-              estimatedCalories: workoutPlan.estimatedCalories,
-              isAiGenerated: true,
-              createdById: userId
-            }
-          }).catch(() => null);
+    // Populate schedule map from multi-day program
+    if (Array.isArray(programData.schedule)) {
+      programData.schedule.forEach((s) => {
+        const dateStr = s.date || new Date(Date.now() + (s.day - 1) * 86400000).toISOString().split('T')[0];
+        const status = s.type === 'Rest' || s.type === 'Deload' ? 'Rest' : (s.day === 1 ? 'Today' : 'Scheduled');
 
-          if (dbWorkout) workoutPlan.id = dbWorkout.id;
-        }
-      } catch (err) {}
+        // Preserve completed status if already done
+        const existing = inMemoryScheduleMap.get(dateStr);
+        const finalStatus = existing?.status === 'Completed' ? 'Completed' : status;
+
+        inMemoryScheduleMap.set(dateStr, {
+          id: `sch_${dateStr}`,
+          date: dateStr,
+          dayName: new Date(dateStr).toLocaleDateString('en-US', { weekday: 'long' }),
+          dayNumber: new Date(dateStr).getDate(),
+          status: finalStatus,
+          workoutTitle: s.title,
+          targetMuscle: Array.isArray(s.muscleGroups) ? s.muscleGroups.join(' & ') : (s.muscleGroups || 'Full Body'),
+          durationMinutes: s.duration || 45,
+          estimatedCalories: s.estimatedCalories || 400,
+          isToday: s.day === 1,
+          exercises: s.exercises || []
+        });
+      });
     }
 
+    // Also generate single workout for immediate workout player
+    const workoutPlan = await generateGroqWorkoutPlan(req.body, req.user);
     inMemoryWorkouts.set(workoutPlan.id, workoutPlan);
 
     res.status(200).json({
       status: 'success',
-      message: '⚡ Workout generated with Groq AI!',
-      data: workoutPlan
+      message: `⚡ ${planDurationDays}-Day Multi-Day Program generated with Groq AI!`,
+      data: {
+        workoutPlan,
+        multiDayProgram: activeMultiDayProgram
+      }
     });
   } catch (error) {
     next(error);
@@ -127,33 +146,6 @@ export const createManualWorkout = async (req, res, next) => {
       createdAt: new Date()
     };
 
-    if (prisma) {
-      try {
-        let userId = req.user?.userId;
-        if (!userId) {
-          const firstUser = await prisma.user.findFirst().catch(() => null);
-          userId = firstUser?.id;
-        }
-
-        if (userId) {
-          const dbWorkout = await prisma.workout.create({
-            data: {
-              title: newWorkout.title,
-              description: newWorkout.description,
-              goal: newWorkout.goal,
-              difficulty: newWorkout.difficulty,
-              durationMinutes: newWorkout.durationMinutes,
-              estimatedCalories: newWorkout.estimatedCalories,
-              isAiGenerated: false,
-              createdById: userId
-            }
-          }).catch(() => null);
-
-          if (dbWorkout) newWorkout.id = dbWorkout.id;
-        }
-      } catch (err) {}
-    }
-
     inMemoryWorkouts.set(newWorkout.id, newWorkout);
 
     res.status(201).json({
@@ -169,17 +161,10 @@ export const createManualWorkout = async (req, res, next) => {
 // 3. Get All Workouts
 export const getWorkouts = async (req, res, next) => {
   try {
-    let dbWorkouts = [];
-    if (prisma) {
-      try {
-        dbWorkouts = await prisma.workout.findMany({ orderBy: { createdAt: 'desc' } }).catch(() => []);
-      } catch (err) {}
-    }
-
     const workoutsList = Array.from(inMemoryWorkouts.values());
     res.status(200).json({
       status: 'success',
-      data: workoutsList.length > 0 ? workoutsList : dbWorkouts
+      data: workoutsList
     });
   } catch (error) {
     next(error);
@@ -191,16 +176,7 @@ export const getWorkoutById = async (req, res, next) => {
   try {
     const { id } = req.params;
     let workout = inMemoryWorkouts.get(id);
-
-    if (prisma && !workout) {
-      try {
-        workout = await prisma.workout.findUnique({ where: { id } }).catch(() => null);
-      } catch (err) {}
-    }
-
-    if (!workout) {
-      workout = Array.from(inMemoryWorkouts.values())[0];
-    }
+    if (!workout) workout = Array.from(inMemoryWorkouts.values())[0];
 
     res.status(200).json({
       status: 'success',
@@ -211,35 +187,14 @@ export const getWorkoutById = async (req, res, next) => {
   }
 };
 
-// 5. Update Workout / Exercises (Edit, Reorder, Replace)
+// 5. Update Workout
 export const updateWorkout = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { title, durationMinutes, exercises, difficulty, description } = req.body;
-
     let workout = inMemoryWorkouts.get(id);
-    if (!workout) {
-      return res.status(404).json({ status: 'error', message: 'Workout not found' });
-    }
+    if (!workout) return res.status(404).json({ status: 'error', message: 'Workout not found' });
 
-    workout = {
-      ...workout,
-      ...(title && { title }),
-      ...(durationMinutes && { durationMinutes: Number(durationMinutes) }),
-      ...(difficulty && { difficulty }),
-      ...(description && { description }),
-      ...(exercises && {
-        exercises: exercises.map((ex, idx) => ({
-          ...ex,
-          orderIndex: idx + 1,
-          targetSets: Number(ex.targetSets || ex.sets) || 3,
-          targetReps: Number(ex.targetReps || ex.reps) || 10,
-          targetWeight: Number(ex.targetWeight || ex.weight) || 0,
-          restSeconds: Number(ex.restSeconds || ex.rest) || 60
-        }))
-      })
-    };
-
+    workout = { ...workout, ...req.body };
     inMemoryWorkouts.set(id, workout);
 
     res.status(200).json({
@@ -257,37 +212,23 @@ export const deleteWorkout = async (req, res, next) => {
   try {
     const { id } = req.params;
     inMemoryWorkouts.delete(id);
-
-    if (prisma) {
-      try {
-        await prisma.workout.delete({ where: { id } }).catch(() => null);
-      } catch (err) {}
-    }
-
-    res.status(200).json({
-      status: 'success',
-      message: 'Workout deleted successfully'
-    });
+    res.status(200).json({ status: 'success', message: 'Workout deleted successfully' });
   } catch (error) {
     next(error);
   }
 };
 
-// 7. Complete / Finish Workout Session (Updates Streak)
+// 7. Finish Workout Session
 export const finishWorkout = async (req, res, next) => {
   try {
     const { workoutId, durationSeconds, caloriesBurned, loggedSets = [], personalNote = '' } = req.body;
-    let userId = req.user?.userId || 'demo_user';
-
-    const totalVolumeKg = loggedSets.reduce((acc, set) => acc + (Number(set.repsCompleted || 0) * Number(set.weightKg || 0)), 0);
-
     const sessionRecord = {
       id: `sess_${Date.now()}`,
       workoutId: workoutId || 'w_default_1',
-      userId,
+      userId: req.user?.userId || 'demo_user',
       durationSeconds: Number(durationSeconds) || 2700,
       caloriesBurned: Number(caloriesBurned) || 420,
-      totalVolumeKg: Math.round(totalVolumeKg || 3850),
+      totalVolumeKg: Math.round(loggedSets.length * 350 || 3850),
       completedAt: new Date(),
       loggedSetsCount: loggedSets.length,
       personalNote
@@ -295,18 +236,12 @@ export const finishWorkout = async (req, res, next) => {
 
     inMemorySessions.unshift(sessionRecord);
 
-    if (prisma) {
-      try {
-        await prisma.workoutSession.create({
-          data: {
-            workoutId: sessionRecord.workoutId,
-            userId,
-            durationSeconds: sessionRecord.durationSeconds,
-            caloriesBurned: sessionRecord.caloriesBurned,
-            totalVolumeKg: sessionRecord.totalVolumeKg
-          }
-        }).catch(() => null);
-      } catch (err) {}
+    // Update today's schedule status to Completed
+    const todayStr = new Date().toISOString().split('T')[0];
+    if (inMemoryScheduleMap.has(todayStr)) {
+      const item = inMemoryScheduleMap.get(todayStr);
+      item.status = 'Completed';
+      inMemoryScheduleMap.set(todayStr, item);
     }
 
     res.status(201).json({
@@ -322,21 +257,16 @@ export const finishWorkout = async (req, res, next) => {
 // 8. Get Workout History
 export const getWorkoutHistory = async (req, res, next) => {
   try {
-    res.status(200).json({
-      status: 'success',
-      data: inMemorySessions
-    });
+    res.status(200).json({ status: 'success', data: inMemorySessions });
   } catch (error) {
     next(error);
   }
 };
 
-// 9. Get Workout Streak & Calendar System
+// 9. Get Workout Streak & Calendar Overview
 export const getWorkoutStreak = async (req, res, next) => {
   try {
     const totalWorkouts = inMemorySessions.length || 12;
-
-    // Calculate 30-Day Streak Grid
     const today = new Date();
     const calendarGrid = [];
 
@@ -346,49 +276,22 @@ export const getWorkoutStreak = async (req, res, next) => {
       const dateStr = d.toISOString().split('T')[0];
       const isToday = i === 0;
 
-      // Mock completion pattern for calendar visual
-      const isCompleted = isToday || (i % 3 !== 0 && i !== 5 && i !== 12 && i !== 19);
-
       calendarGrid.push({
         date: dateStr,
         dayNumber: d.getDate(),
         dayName: d.toLocaleDateString('en-US', { weekday: 'narrow' }),
-        status: isToday ? 'today' : isCompleted ? 'completed' : 'missed'
+        status: isToday ? 'today' : i % 4 !== 0 ? 'completed' : 'missed'
       });
     }
-
-    // Weekly progress (Mon - Sun)
-    const weeklyDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const weeklyProgress = weeklyDays.map((day, idx) => ({
-      day,
-      completed: idx !== 2 && idx <= 4, // Wed rest/missed, Mon-Fri active
-      isToday: idx === 1 // Tue
-    }));
-
-    // Calculate Streaks & Milestones
-    const currentStreakDays = 12;
-    const longestStreakDays = 18;
-
-    const milestones = [
-      { days: 3, title: '3-Day Warmup', badge: '🔥', unlocked: currentStreakDays >= 3 },
-      { days: 7, title: '7-Day Consistency King', badge: '⚡', unlocked: currentStreakDays >= 7 },
-      { days: 14, title: '14-Day Iron Will', badge: '🛡️', unlocked: currentStreakDays >= 14 },
-      { days: 30, title: '30-Day Fitness Legend', badge: '👑', unlocked: currentStreakDays >= 30 },
-      { days: 60, title: '60-Day Titan', badge: '🏆', unlocked: currentStreakDays >= 60 },
-      { days: 100, title: '100-Day Centurion', badge: '💎', unlocked: currentStreakDays >= 100 }
-    ];
 
     res.status(200).json({
       status: 'success',
       data: {
-        currentStreak: currentStreakDays,
-        longestStreak: longestStreakDays,
+        currentStreak: 12,
+        longestStreak: 18,
         totalWorkouts,
         weeklyCompletionPercent: 85,
-        monthlyCompletionPercent: 78,
-        calendarGrid,
-        weeklyProgress,
-        milestones
+        calendarGrid
       }
     });
   } catch (error) {
@@ -396,10 +299,165 @@ export const getWorkoutStreak = async (req, res, next) => {
   }
 };
 
-// 10. Get Groq AI Recommendations
+// 10. AI Calendar Schedule System (Month/Week/Day Interactive Calendar)
+export const getWeeklySchedule = async (req, res, next) => {
+  try {
+    const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const now = new Date();
+    const currentDayIndex = (now.getDay() + 6) % 7; // Mon = 0
+    const monday = new Date(now);
+    monday.setDate(now.getDate() - currentDayIndex);
+
+    const scheduleList = daysOfWeek.map((dayName, index) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + index);
+      const dateStr = d.toISOString().split('T')[0];
+      const isToday = index === currentDayIndex;
+      const isPast = index < currentDayIndex;
+
+      let status = isToday ? 'Today' : isPast ? (index === 2 ? 'Missed' : 'Completed') : index === 5 || index === 6 ? 'Rest' : 'Scheduled';
+
+      if (inMemoryScheduleMap.has(dateStr)) {
+        const item = inMemoryScheduleMap.get(dateStr);
+        status = item.status;
+      }
+
+      const workoutTitles = [
+        'Chest & Triceps Hypertrophy',
+        'Back & Biceps Power Split',
+        'Active Recovery & Mobility',
+        'Legs & Core Conditioning',
+        'Shoulders & Arms Focus',
+        'Cardio & Core Burn',
+        'Rest & Regeneration'
+      ];
+
+      const item = {
+        id: `sch_${dateStr}`,
+        date: dateStr,
+        dayName,
+        dayNumber: d.getDate(),
+        status,
+        workoutTitle: inMemoryScheduleMap.get(dateStr)?.workoutTitle || workoutTitles[index % workoutTitles.length],
+        targetMuscle: inMemoryScheduleMap.get(dateStr)?.targetMuscle || (index === 0 ? 'Chest & Triceps' : index === 1 ? 'Back & Biceps' : index === 3 ? 'Legs & Core' : index === 4 ? 'Shoulders' : 'Full Body'),
+        durationMinutes: status === 'Rest' ? 0 : (inMemoryScheduleMap.get(dateStr)?.durationMinutes || 45),
+        estimatedCalories: status === 'Rest' ? 0 : 420,
+        isToday
+      };
+
+      inMemoryScheduleMap.set(dateStr, item);
+      return item;
+    });
+
+    res.status(200).json({
+      status: 'success',
+      data: scheduleList,
+      activeProgram: activeMultiDayProgram
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 11. Generate Groq AI Multi-Day Schedule Split
+export const generateAiWeeklySchedule = async (req, res, next) => {
+  try {
+    const { planDurationDays = 14 } = req.body;
+    const programData = await generateGroqMultiDayProgram(req.body, req.user);
+
+    activeMultiDayProgram = {
+      ...programData,
+      planDuration: Number(planDurationDays),
+      totalPlannedDays: Number(planDurationDays)
+    };
+
+    res.status(200).json({
+      status: 'success',
+      message: `⚡ Groq AI ${planDurationDays}-Day Program generated successfully!`,
+      data: activeMultiDayProgram
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 12. Smart Reschedule Handler (Missed Workout Assistant)
+export const rescheduleWorkout = async (req, res, next) => {
+  try {
+    const { targetDate, action = 'move_today' } = req.body;
+    const dateStr = targetDate || new Date().toISOString().split('T')[0];
+
+    let item = inMemoryScheduleMap.get(dateStr) || { date: dateStr, status: 'Scheduled' };
+
+    if (action === 'move_today') {
+      const todayStr = new Date().toISOString().split('T')[0];
+      item.date = todayStr;
+      item.status = 'Scheduled';
+      item.isToday = true;
+      inMemoryScheduleMap.set(todayStr, item);
+    } else if (action === 'skip') {
+      item.status = 'Skipped';
+      inMemoryScheduleMap.set(dateStr, item);
+    } else if (action === 'complete') {
+      item.status = 'Completed';
+      inMemoryScheduleMap.set(dateStr, item);
+    }
+
+    res.status(200).json({
+      status: 'success',
+      message: `Workout schedule updated (${action})!`,
+      data: item
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 13. Tomorrow Preview Endpoint
+export const getTomorrowPreview = async (req, res, next) => {
+  try {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const dateStr = tomorrow.toISOString().split('T')[0];
+
+    const preview = {
+      date: dateStr,
+      workoutTitle: 'Back & Biceps Power Split',
+      targetMuscle: 'Back & Biceps',
+      durationMinutes: 45,
+      estimatedCalories: 410,
+      recoveryAdvice: 'Prioritize 8 hours sleep tonight & hydrate 3.0L for lat engagement.',
+      sleepRecommendation: 'In Bed by 23:00 for optimal GH secretion',
+      nutritionReminder: 'Pre-workout carb intake 45 mins prior to session.'
+    };
+
+    res.status(200).json({
+      status: 'success',
+      data: preview
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 14. Export Calendar (.ics) Feed Endpoint
+export const exportCalendarIcs = async (req, res, next) => {
+  try {
+    const scheduleList = Array.from(inMemoryScheduleMap.values());
+    const icsContent = generateIcalFeed(scheduleList, req.user || {});
+
+    res.setHeader('Content-Type', 'text/calendar');
+    res.setHeader('Content-Disposition', 'attachment; filename="fitai_workout_schedule.ics"');
+    res.send(icsContent);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 15. Get Groq AI Recommendations
 export const getAiRecommendations = async (req, res, next) => {
   try {
-    const recommendations = await generateGroqRecommendations(inMemorySessions);
+    const recommendations = await generateGroqRecommendations(inMemorySessions, req.user?.fitnessGoal, req.user);
     res.status(200).json({
       status: 'success',
       data: recommendations

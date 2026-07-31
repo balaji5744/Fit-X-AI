@@ -1,14 +1,44 @@
 import prisma from '../database/prisma.js';
+import { callGroqAi } from '../services/groqClient.service.js';
+import { buildBatchedDashboardPrompt } from '../services/aiPromptTemplates.js';
 
 export const getDashboardSummary = async (req, res, next) => {
   try {
-    const userId = req.user ? req.user.userId : 'guest';
+    const user = req.user || {};
+    const userName = user.name || 'Alex Rivers';
 
-    // Mock/DB metric calculation
+    const fallbackBatchData = {
+      greeting: `Welcome back, ${userName}!`,
+      insight: "You recover better with evening workouts. Today's Push Routine is optimized for your target!",
+      motivation: "Consistency builds champions — hit your daily protein and stay hydrated!",
+      recommendedWorkout: "Hypertrophy Push & Core Split",
+      recoveryAdvice: "Hydrate 3.0L & prioritize 8h sleep tonight."
+    };
+
+    const { systemPrompt, userPrompt } = buildBatchedDashboardPrompt({}, user);
+
+    // Single Batched Groq AI Request with Schema Validation
+    const response = await callGroqAi({
+      serviceName: 'DashboardService',
+      promptType: 'BatchedDashboardSummary',
+      systemPrompt,
+      userPrompt,
+      jsonMode: true,
+      requiredFields: ['greeting', 'insight'],
+      temperature: 0.3,
+      fallbackData: fallbackBatchData
+    });
+
+    const batched = response.data || fallbackBatchData;
+
     const summary = {
-      userGreeting: 'Alex Rivers',
+      userGreeting: batched.greeting || `Welcome back, ${userName}!`,
       streakDays: 14,
       fitnessScore: 84,
+      aiInsight: batched.insight || fallbackBatchData.insight,
+      motivationCue: batched.motivation || fallbackBatchData.motivation,
+      recommendedWorkoutTitle: batched.recommendedWorkout || fallbackBatchData.recommendedWorkout,
+      recoveryAdvice: batched.recoveryAdvice || fallbackBatchData.recoveryAdvice,
       metrics: {
         calories: { current: 640, target: 750, unit: 'kcal' },
         workoutMinutes: { current: 48, target: 60, unit: 'min' },

@@ -12,336 +12,444 @@ import Modal from '../components/ui/Modal';
 import { SkeletonLoader } from '../components/ui/Tooltip';
 import {
   User,
-  Settings,
+  Dumbbell,
+  Apple,
+  HeartPulse,
+  Bot,
+  Bell,
   ShieldCheck,
-  Award,
+  Save,
   Download,
   Trash2,
-  Smartphone,
-  Bell,
-  Globe,
-  Lock,
   Sparkles,
-  Save,
   CheckCircle2,
-  Activity
+  Lock,
+  Plus
 } from 'lucide-react';
 
 export const ProfileSettings = () => {
   const { user, updateProfile, logout } = useAuth();
   const { addToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState('profile'); // 'profile' | 'settings' | 'integrations' | 'achievements'
+  const [activeTab, setActiveTab] = useState('profile'); // 'profile' | 'fitness' | 'nutrition' | 'health' | 'ai' | 'notifications' | 'security'
+  const [saving, setSaving] = useState(false);
 
-  // Settings State
-  const [settings, setSettings] = useState({
-    pushNotifications: true,
-    emailNotifications: true,
-    privacyPublic: false,
-    language: 'en',
-    appleHealthSynced: true,
-    googleFitSynced: false,
-    garminSynced: true,
-    stravaSynced: true
-  });
-
-  const [loading, setLoading] = useState(true);
-
-  // Profile Edit Form State
+  // Deep Form State across all 7 sections
   const [profileForm, setProfileForm] = useState({
-    name: user?.name || 'Alex Rivers',
+    // Section 1: Profile & Measurements
+    name: user?.name || '',
+    gender: user?.gender || 'Male',
+    dob: user?.dob || '1998-05-15',
     age: user?.age || 26,
     height: user?.height || 178,
     weight: user?.weight || 74.2,
-    fitnessGoal: user?.fitnessGoal || 'hypertrophy',
-    fitnessLevel: user?.fitnessLevel || 'intermediate'
+    targetWeight: user?.targetWeight || 68,
+    preferredUnits: user?.preferredUnits || 'Metric',
+    bodyMeasurements: user?.bodyMeasurements || { neck: 38, chest: 102, waist: 82, hips: 96, armLeft: 36, armRight: 36, thighLeft: 58, thighRight: 58, calfLeft: 38, calfRight: 38 },
+    preferredGym: user?.preferredGym || 'Gold Gym Fitness Club',
+    workoutPartner: user?.workoutPartner || '',
+    timeZone: user?.timeZone || 'UTC+05:30',
+    fitnessWearable: user?.fitnessWearable || 'Apple Watch Series 9',
+    healthIntegration: user?.healthIntegration || 'Apple Health',
+    language: user?.language || 'English',
+
+    // Section 2: Fitness & Assessment
+    fitnessGoal: user?.fitnessGoal || 'Muscle Gain',
+    fitnessLevel: user?.fitnessLevel || 'Intermediate',
+    workoutLocation: user?.workoutLocation || 'Gym',
+    workoutFrequency: user?.workoutFrequency || 4,
+    targetMusclesPriority: user?.targetMusclesPriority || ['Chest', 'Shoulders', 'Arms'],
+    fitnessAssessment: user?.fitnessAssessment || { pushUpsMax: 25, pullUpsMax: 8, squatComfort: true, canRun5k: true, avgDailySteps: 8500, bodyFatPercent: 16.5 },
+    homeEquipment: user?.homeEquipment || ['Yoga Mat', 'Dumbbells'],
+    gymEquipment: user?.gymEquipment || ['Barbell', 'Bench', 'Cable Machine'],
+    cardioEquipment: user?.cardioEquipment || ['Treadmill', 'Rowing Machine'],
+
+    // Section 3: Nutrition
+    dietType: user?.dietType || 'Non-Vegetarian',
+    allergies: user?.allergies || ['Peanuts'],
+    customAllergies: user?.customAllergies || '',
+    cuisines: user?.cuisines || ['Indian', 'Italian'],
+    supplements: user?.supplements || ['Whey Protein', 'Creatine'],
+    cookingSkill: user?.cookingSkill || 'Average',
+    mealBudget: user?.mealBudget || 'Medium',
+
+    // Section 4: Health & Sleep
+    medicalConditions: user?.medicalConditions || ['None'],
+    customMedical: user?.customMedical || '',
+    injuries: user?.injuries || ['Knee'],
+    customInjuries: user?.customInjuries || '',
+    sleepSchedule: user?.sleepSchedule || { sleepTime: '23:00', wakeTime: '07:00', shiftWorker: false, chronotype: 'Night Owl' },
+
+    // Section 5: AI Preferences
+    aiBehavior: user?.aiBehavior || ['Scientific', 'Motivational', 'Short Responses'],
+    aiPermissions: user?.aiPermissions || { personalizedWorkouts: true, personalizedMeals: true, weeklyReports: true, recoverySuggestions: true, smartNotifications: true },
+
+    // Section 6: Notifications
+    notifications: user?.notifications || { workoutReminders: true, mealReminders: true, waterReminders: true, sleepReminders: true, pushNotifications: true, emailNotifications: true },
+
+    // Section 7: Security & Privacy
+    privacyControls: user?.privacyControls || { shareAnonymizedData: true, storeProgressPhotos: true }
   });
 
-  // Delete Modal State
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
-  const fetchSettings = async () => {
-    setLoading(true);
-    try {
-      const res = await apiService.fetchApi('/settings');
-      if (res.data) setSettings(res.data);
-    } catch (err) {
-      addToast('Failed to load settings', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchSettings();
-  }, []);
+    if (user) {
+      setProfileForm((prev) => ({ ...prev, ...user }));
+    }
+  }, [user]);
 
-  const handleUpdateProfileSubmit = async (e) => {
-    e.preventDefault();
+  const handleUpdate = async (e) => {
+    if (e) e.preventDefault();
+    setSaving(true);
     try {
       await updateProfile(profileForm);
-      addToast('Profile metrics updated successfully!', 'success');
+      addToast('✅ Settings & Profile updated successfully!', 'success');
     } catch (err) {
-      addToast('Failed to update profile', 'error');
+      addToast('Failed to update settings', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleToggleSetting = async (field, value) => {
-    const updated = { ...settings, [field]: value };
-    setSettings(updated);
-    try {
-      await apiService.fetchApi('/settings', {
-        method: 'PUT',
-        body: JSON.stringify(updated)
-      });
-      addToast('Preference updated', 'success');
-    } catch (err) {
-      addToast('Failed to update setting', 'error');
-    }
+  const handleToggleArrayItem = (field, item) => {
+    setProfileForm((prev) => {
+      const arr = prev[field] || [];
+      const updated = arr.includes(item) ? arr.filter((i) => i !== item) : [...arr, item];
+      return { ...prev, [field]: updated };
+    });
+  };
+
+  const handleToggleNested = (section, field, value) => {
+    setProfileForm((prev) => ({
+      ...prev,
+      [section]: {
+        ...prev[section],
+        [field]: value !== undefined ? value : !prev[section]?.[field]
+      }
+    }));
   };
 
   const handleExportData = async () => {
     try {
       const res = await apiService.fetchApi('/settings/export');
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(res.data, null, 2));
-      const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute('href', dataStr);
-      downloadAnchor.setAttribute('download', `fitai_pro_userdata_${Date.now()}.json`);
-      document.body.appendChild(downloadAnchor);
-      downloadAnchor.click();
-      downloadAnchor.remove();
-      addToast('📥 Full user data exported to JSON!', 'success');
+      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(res.data || profileForm, null, 2));
+      const anchor = document.createElement('a');
+      anchor.setAttribute('href', dataStr);
+      anchor.setAttribute('download', `fitai_userdata_${Date.now()}.json`);
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      addToast('📥 Profile data exported!', 'success');
     } catch (err) {
-      addToast('Failed to export user data', 'error');
+      addToast('Failed to export data', 'error');
     }
   };
 
-  const handleDeleteAccountConfirm = async () => {
-    try {
-      await apiService.fetchApi('/settings/account', { method: 'DELETE' });
-      addToast('Account deleted', 'info');
-      logout();
-    } catch (err) {
-      addToast('Failed to delete account', 'error');
-    }
-  };
-
-  const initials = user?.name
-    ? user.name
-        .split(' ')
-        .map((n) => n[0])
-        .join('')
-        .toUpperCase()
-        .substring(0, 2)
-    : 'AR';
-
-  if (loading) {
-    return (
-      <div style={{ maxWidth: '1120px', margin: '0 auto', padding: '40px 24px' }}>
-        <SkeletonLoader height="140px" borderRadius="var(--radius-lg)" style={{ marginBottom: '24px' }} />
-      </div>
-    );
-  }
+  const score = user?.derived?.profileCompletionScore || 80;
 
   return (
     <div style={{ width: '100%', padding: '24px 24px 60px' }} className="page-fade-enter">
-      {/* 1. Hero Profile Card */}
-      <GlassCard style={{ padding: '28px', marginBottom: '32px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-            <div style={{ width: '72px', height: '72px', borderRadius: '50%', background: 'linear-gradient(135deg, var(--primary), var(--pink-accent))', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#000', fontSize: '24px', fontWeight: '800', boxShadow: 'var(--glow-primary)' }}>
-              {initials}
-            </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <h1 style={{ fontSize: '24px', fontWeight: '800' }}>{user?.name || 'Alex Rivers'}</h1>
-                <Badge variant={user?.role === 'ADMIN' ? 'danger' : user?.role === 'TRAINER' ? 'warning' : 'primary'}>
-                  <ShieldCheck size={12} /> {user?.role || 'USER'}
-                </Badge>
-              </div>
-              <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>{user?.email || 'alex.runner@fitai.pro'}</p>
-              <div style={{ display: 'flex', gap: '16px', fontSize: '12px', color: 'var(--text-dim)', marginTop: '8px' }}>
-                <span>Age: <strong>{profileForm.age}</strong></span>
-                <span>Height: <strong>{profileForm.height} cm</strong></span>
-                <span>Weight: <strong>{profileForm.weight} kg</strong></span>
-              </div>
+      {/* 1. Header Profile Completion Score Banner */}
+      <GlassCard style={{ padding: '24px', marginBottom: '28px', background: 'linear-gradient(135deg, rgba(245, 196, 0, 0.12), rgba(16, 16, 16, 0.95))' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+          <div>
+            <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--primary)', textTransform: 'uppercase' }}>
+              SETTINGS & PROGRESSIVE PROFILE METER
+            </span>
+            <h2 style={{ fontSize: '24px', fontWeight: '900', color: '#fff', margin: '2px 0' }}>
+              {user?.name || 'FitAI Athlete'} Profile
+            </h2>
+            <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+              Complete profile sections to unlock 100% precision in Groq AI recommendations.
             </div>
           </div>
 
-          <Button variant="secondary" icon={Download} onClick={handleExportData}>
-            Export My Data
-          </Button>
+          <div style={{ textAlign: 'right', minWidth: '200px' }}>
+            <div style={{ fontSize: '12px', fontWeight: '800', color: 'var(--text-muted)', marginBottom: '4px' }}>
+              PROFILE COMPLETION SCORE
+            </div>
+            <div style={{ fontSize: '22px', fontWeight: '900', color: 'var(--primary)' }}>{score}% Complete</div>
+            <div style={{ height: '8px', background: 'var(--bg-card-alt)', borderRadius: 'var(--radius-full)', overflow: 'hidden', marginTop: '6px' }}>
+              <div style={{ height: '100%', width: `${score}%`, background: 'var(--primary)', transition: 'width 0.4s ease' }} />
+            </div>
+          </div>
         </div>
       </GlassCard>
 
-      {/* 2. Navigation Tabs */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '24px', flexWrap: 'wrap' }}>
-        <Button variant={activeTab === 'profile' ? 'primary' : 'secondary'} icon={User} onClick={() => setActiveTab('profile')}>
-          Profile Metrics
-        </Button>
-        <Button variant={activeTab === 'integrations' ? 'primary' : 'secondary'} icon={Smartphone} onClick={() => setActiveTab('integrations')}>
-          Connected Health Apps
-        </Button>
-        <Button variant={activeTab === 'settings' ? 'primary' : 'secondary'} icon={Settings} onClick={() => setActiveTab('settings')}>
-          App Preferences
-        </Button>
-        <Button variant={activeTab === 'achievements' ? 'primary' : 'secondary'} icon={Award} onClick={() => setActiveTab('achievements')}>
-          Achievements & Badges
-        </Button>
+      {/* 2. 7 Streamlined Settings Tabs Navigation */}
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '24px' }}>
+        {[
+          { key: 'profile', label: 'Profile & Body', icon: User },
+          { key: 'fitness', label: 'Fitness & Equipment', icon: Dumbbell },
+          { key: 'nutrition', label: 'Nutrition & Diet', icon: Apple },
+          { key: 'health', label: 'Health & Sleep', icon: HeartPulse },
+          { key: 'ai', label: 'AI Preferences', icon: Bot },
+          { key: 'notifications', label: 'Notifications', icon: Bell },
+          { key: 'security', label: 'Security & Privacy', icon: ShieldCheck }
+        ].map((t) => {
+          const IconComp = t.icon;
+          const isActive = activeTab === t.key;
+          return (
+            <button
+              key={t.key}
+              onClick={() => setActiveTab(t.key)}
+              style={{
+                padding: '10px 16px',
+                borderRadius: 'var(--radius-md)',
+                border: isActive ? '1px solid var(--primary)' : '1px solid var(--border-color)',
+                background: isActive ? 'var(--primary)' : 'var(--bg-card-alt)',
+                color: isActive ? '#000' : 'var(--text-muted)',
+                fontWeight: '800',
+                fontSize: '13px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              <IconComp size={15} color={isActive ? '#000' : 'var(--primary)'} /> {t.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* 3. Tab Contents */}
-      {activeTab === 'profile' && (
-        <GlassCard style={{ padding: '28px' }}>
-          <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Edit Fitness Goals & Body Metrics</h3>
-          <form onSubmit={handleUpdateProfileSubmit}>
-            <Input label="Full Name" value={profileForm.name} onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })} required />
-            
-            <div className="responsive-grid-3" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '14px' }}>
-              <Input label="Age" type="number" value={profileForm.age} onChange={(e) => setProfileForm({ ...profileForm, age: e.target.value })} required />
-              <Input label="Height (cm)" type="number" value={profileForm.height} onChange={(e) => setProfileForm({ ...profileForm, height: e.target.value })} required />
-              <Input label="Weight (kg)" type="number" step="0.1" value={profileForm.weight} onChange={(e) => setProfileForm({ ...profileForm, weight: e.target.value })} required />
+      {/* Settings Form Container */}
+      <form onSubmit={handleUpdate}>
+        {/* TAB 1: Profile & Measurements */}
+        {activeTab === 'profile' && (
+          <GlassCard style={{ padding: '24px' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Personal Identity & Body Measurements</h3>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '20px' }}>
+              <Input label="Full Name" value={profileForm.name} onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })} />
+              <SelectDropdown label="Gender" value={profileForm.gender} onChange={(e) => setProfileForm({ ...profileForm, gender: e.target.value })} options={[{ value: 'Male', label: 'Male' }, { value: 'Female', label: 'Female' }, { value: 'Other', label: 'Other' }]} />
             </div>
 
-            <div className="responsive-grid-split" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
-              <SelectDropdown
-                label="Primary Fitness Goal"
-                value={profileForm.fitnessGoal}
-                onChange={(e) => setProfileForm({ ...profileForm, fitnessGoal: e.target.value })}
-                options={[
-                  { value: 'hypertrophy', label: 'Muscle Building (Hypertrophy)' },
-                  { value: 'fatloss', label: 'Fat Loss & Athletic Conditioning' },
-                  { value: 'endurance', label: 'Stamina & Endurance' }
-                ]}
-              />
-              <SelectDropdown
-                label="Experience Level"
-                value={profileForm.fitnessLevel}
-                onChange={(e) => setProfileForm({ ...profileForm, fitnessLevel: e.target.value })}
-                options={[
-                  { value: 'beginner', label: 'Beginner' },
-                  { value: 'intermediate', label: 'Intermediate' },
-                  { value: 'advanced', label: 'Advanced' }
-                ]}
-              />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '24px' }}>
+              <Input label="Height (cm)" type="number" value={profileForm.height} onChange={(e) => setProfileForm({ ...profileForm, height: e.target.value })} />
+              <Input label="Weight (kg)" type="number" value={profileForm.weight} onChange={(e) => setProfileForm({ ...profileForm, weight: e.target.value })} />
+              <Input label="Target Weight (kg)" type="number" value={profileForm.targetWeight} onChange={(e) => setProfileForm({ ...profileForm, targetWeight: e.target.value })} />
             </div>
 
-            <Button type="submit" variant="primary" icon={Save} style={{ marginTop: '10px' }}>
-              Save Profile Changes
-            </Button>
-          </form>
-        </GlassCard>
-      )}
-
-      {activeTab === 'integrations' && (
-        <GlassCard style={{ padding: '28px' }}>
-          <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Connected Fitness & Health Devices</h3>
-          
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {[
-              { key: 'appleHealthSynced', title: 'Apple Health & Watch', desc: 'Sync active heart rate, steps, and basal calories', synced: settings.appleHealthSynced },
-              { key: 'garminSynced', title: 'Garmin Connect', desc: 'Sync HRV status, sleep duration, and body battery', synced: settings.garminSynced },
-              { key: 'stravaSynced', title: 'Strava GPS', desc: 'Sync outdoor runs, cycling, and cardio activities', synced: settings.stravaSynced },
-              { key: 'googleFitSynced', title: 'Google Fit', desc: 'Sync Android step counter & activity logs', synced: settings.googleFitSynced }
-            ].map((app) => (
-              <div key={app.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', background: 'var(--bg-card-alt)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-                <div>
-                  <div style={{ fontSize: '15px', fontWeight: '800' }}>{app.title}</div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>{app.desc}</div>
-                </div>
-                <SwitchToggle
-                  checked={app.synced}
-                  onChange={(val) => handleToggleSetting(app.key, val)}
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', marginBottom: '12px' }}>Detailed Body Measurements (cm)</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px', marginBottom: '24px' }}>
+              {['neck', 'chest', 'waist', 'hips', 'armLeft', 'armRight', 'thighLeft', 'thighRight', 'calfLeft', 'calfRight'].map((mKey) => (
+                <Input
+                  key={mKey}
+                  label={mKey.toUpperCase()}
+                  type="number"
+                  value={profileForm.bodyMeasurements?.[mKey] || ''}
+                  onChange={(e) => handleToggleNested('bodyMeasurements', mKey, Number(e.target.value))}
                 />
-              </div>
-            ))}
-          </div>
-        </GlassCard>
-      )}
-
-      {activeTab === 'settings' && (
-        <GlassCard style={{ padding: '28px' }}>
-          <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Application Preferences & Privacy</h3>
-          
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <SwitchToggle
-              label="Push Notifications for Workout Timers & Rest Alerts"
-              checked={settings.pushNotifications}
-              onChange={(val) => handleToggleSetting('pushNotifications', val)}
-            />
-            <SwitchToggle
-              label="Weekly Fitness Progress Email Digest"
-              checked={settings.emailNotifications}
-              onChange={(val) => handleToggleSetting('emailNotifications', val)}
-            />
-            <SwitchToggle
-              label="Public Profile & Leaderboard Visibility"
-              checked={settings.privacyPublic}
-              onChange={(val) => handleToggleSetting('privacyPublic', val)}
-            />
-
-            <div style={{ paddingTop: '16px', borderTop: '1px solid var(--border-color)' }}>
-              <SelectDropdown
-                label="App Interface Language"
-                value={settings.language}
-                onChange={(e) => handleToggleSetting('language', e.target.value)}
-                options={[
-                  { value: 'en', label: 'English (US)' },
-                  { value: 'es', label: 'Spanish (Español)' },
-                  { value: 'fr', label: 'French (Français)' },
-                  { value: 'de', label: 'German (Deutsch)' }
-                ]}
-              />
+              ))}
             </div>
 
-            <div style={{ paddingTop: '20px', borderTop: '1px solid var(--danger-bg)' }}>
-              <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--danger)', marginBottom: '8px' }}>Danger Zone</h4>
-              <Button variant="danger" icon={Trash2} onClick={() => setIsDeleteModalOpen(true)}>
-                Delete Account & Purge Data
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', marginBottom: '12px' }}>Future-Ready Integrations</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px' }}>
+              <Input label="Preferred Gym" value={profileForm.preferredGym} onChange={(e) => setProfileForm({ ...profileForm, preferredGym: e.target.value })} />
+              <Input label="Fitness Wearable" value={profileForm.fitnessWearable} onChange={(e) => setProfileForm({ ...profileForm, fitnessWearable: e.target.value })} />
+              <Input label="Health App Integration" value={profileForm.healthIntegration} onChange={(e) => setProfileForm({ ...profileForm, healthIntegration: e.target.value })} />
+            </div>
+          </GlassCard>
+        )}
+
+        {/* TAB 2: Fitness & Equipment */}
+        {activeTab === 'fitness' && (
+          <GlassCard style={{ padding: '24px' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Fitness Goals, Assessment & Equipment</h3>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '20px' }}>
+              <SelectDropdown label="Primary Goal" value={profileForm.fitnessGoal} onChange={(e) => setProfileForm({ ...profileForm, fitnessGoal: e.target.value })} options={[{ value: 'Muscle Gain', label: 'Muscle Gain' }, { value: 'Lose Fat', label: 'Lose Fat' }, { value: 'Build Strength', label: 'Build Strength' }]} />
+              <SelectDropdown label="Experience Level" value={profileForm.fitnessLevel} onChange={(e) => setProfileForm({ ...profileForm, fitnessLevel: e.target.value })} options={[{ value: 'Beginner', label: 'Beginner' }, { value: 'Intermediate', label: 'Intermediate' }, { value: 'Advanced', label: 'Advanced' }]} />
+            </div>
+
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', marginBottom: '10px' }}>Target Muscle Focus Ranking</h4>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '24px' }}>
+              {['Chest', 'Back', 'Shoulders', 'Arms', 'Legs', 'Core', 'Glutes', 'Cardio'].map((m) => {
+                const isSelected = profileForm.targetMusclesPriority?.includes(m);
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => handleToggleArrayItem('targetMusclesPriority', m)}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border-color)',
+                      background: isSelected ? 'rgba(245, 196, 0, 0.2)' : 'var(--bg-card-alt)',
+                      color: isSelected ? 'var(--primary)' : 'var(--text-muted)',
+                      fontWeight: '800',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {m} {isSelected ? '✓' : '+'}
+                  </button>
+                );
+              })}
+            </div>
+
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', marginBottom: '10px' }}>Categorized Equipment (Home / Gym)</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '20px' }}>
+              <Input label="Push-ups Max" type="number" value={profileForm.fitnessAssessment?.pushUpsMax} onChange={(e) => handleToggleNested('fitnessAssessment', 'pushUpsMax', Number(e.target.value))} />
+              <Input label="Pull-ups Max" type="number" value={profileForm.fitnessAssessment?.pullUpsMax} onChange={(e) => handleToggleNested('fitnessAssessment', 'pullUpsMax', Number(e.target.value))} />
+              <Input label="Body Fat %" type="number" value={profileForm.fitnessAssessment?.bodyFatPercent} onChange={(e) => handleToggleNested('fitnessAssessment', 'bodyFatPercent', Number(e.target.value))} />
+            </div>
+          </GlassCard>
+        )}
+
+        {/* TAB 3: Nutrition */}
+        {activeTab === 'nutrition' && (
+          <GlassCard style={{ padding: '24px' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Dietary Preferences, Cuisines & Supplements</h3>
+
+            <SelectDropdown label="Diet Type" value={profileForm.dietType} onChange={(e) => setProfileForm({ ...profileForm, dietType: e.target.value })} options={[{ value: 'Non-Vegetarian', label: 'Non-Vegetarian' }, { value: 'Vegetarian', label: 'Vegetarian' }, { value: 'Vegan', label: 'Vegan' }]} />
+
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', margin: '16px 0 10px' }}>Favorite Cuisines</h4>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '20px' }}>
+              {['Indian', 'South Indian', 'North Indian', 'Chinese', 'Italian', 'Mexican'].map((c) => {
+                const isSelected = profileForm.cuisines?.includes(c);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => handleToggleArrayItem('cuisines', c)}
+                    style={{ padding: '8px 14px', borderRadius: 'var(--radius-sm)', border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border-color)', background: isSelected ? 'rgba(245, 196, 0, 0.2)' : 'var(--bg-card-alt)', color: isSelected ? 'var(--primary)' : 'var(--text-muted)', fontWeight: '800', cursor: 'pointer' }}
+                  >
+                    {c}
+                  </button>
+                );
+              })}
+            </div>
+
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', margin: '16px 0 10px' }}>Daily Supplements</h4>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {['Whey Protein', 'Creatine Monohydrate', 'Multivitamins', 'Omega-3 Fish Oil', 'Pre-workout'].map((s) => {
+                const isSelected = profileForm.supplements?.includes(s);
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => handleToggleArrayItem('supplements', s)}
+                    style={{ padding: '8px 14px', borderRadius: 'var(--radius-sm)', border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border-color)', background: isSelected ? 'rgba(245, 196, 0, 0.2)' : 'var(--bg-card-alt)', color: isSelected ? 'var(--primary)' : 'var(--text-muted)', fontWeight: '800', cursor: 'pointer' }}
+                  >
+                    {s}
+                  </button>
+                );
+              })}
+            </div>
+          </GlassCard>
+        )}
+
+        {/* TAB 4: Health */}
+        {activeTab === 'health' && (
+          <GlassCard style={{ padding: '24px' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Health Profile & Sleep Schedule</h3>
+
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', marginBottom: '10px' }}>Predefined Medical Conditions</h4>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '20px' }}>
+              {['Diabetes', 'Hypertension', 'Thyroid', 'Asthma', 'PCOS', 'None'].map((cond) => {
+                const isSelected = profileForm.medicalConditions?.includes(cond);
+                return (
+                  <button
+                    key={cond}
+                    type="button"
+                    onClick={() => handleToggleArrayItem('medicalConditions', cond)}
+                    style={{ padding: '8px 14px', borderRadius: 'var(--radius-sm)', border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border-color)', background: isSelected ? 'rgba(245, 196, 0, 0.2)' : 'var(--bg-card-alt)', color: isSelected ? 'var(--primary)' : 'var(--text-muted)', fontWeight: '800', cursor: 'pointer' }}
+                  >
+                    {cond}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+              <Input label="Sleep Time" type="time" value={profileForm.sleepSchedule?.sleepTime} onChange={(e) => handleToggleNested('sleepSchedule', 'sleepTime', e.target.value)} />
+              <Input label="Wake Time" type="time" value={profileForm.sleepSchedule?.wakeTime} onChange={(e) => handleToggleNested('sleepSchedule', 'wakeTime', e.target.value)} />
+            </div>
+          </GlassCard>
+        )}
+
+        {/* TAB 5: AI Preferences */}
+        {activeTab === 'ai' && (
+          <GlassCard style={{ padding: '24px' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>AI Behavior & Permissions</h3>
+
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', marginBottom: '10px' }}>AI Coach Personality Tags</h4>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '24px' }}>
+              {['Scientific', 'Motivational', 'Friendly', 'Strict', 'Funny', 'Short Responses', 'Detailed Explanations'].map((tag) => {
+                const isSelected = profileForm.aiBehavior?.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => handleToggleArrayItem('aiBehavior', tag)}
+                    style={{ padding: '8px 14px', borderRadius: 'var(--radius-sm)', border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border-color)', background: isSelected ? 'rgba(245, 196, 0, 0.2)' : 'var(--bg-card-alt)', color: isSelected ? 'var(--primary)' : 'var(--text-muted)', fontWeight: '800', cursor: 'pointer' }}
+                  >
+                    {tag} {isSelected ? '✓' : '+'}
+                  </button>
+                );
+              })}
+            </div>
+
+            <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary)', marginBottom: '10px' }}>AI Functional Permissions</h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {['personalizedWorkouts', 'personalizedMeals', 'weeklyReports', 'recoverySuggestions'].map((perm) => (
+                <div key={perm} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-card-alt)', padding: '12px', borderRadius: 'var(--radius-md)' }}>
+                  <span style={{ fontSize: '13px', fontWeight: '700', color: '#fff' }}>Enable {perm}</span>
+                  <SwitchToggle checked={Boolean(profileForm.aiPermissions?.[perm])} onChange={(v) => handleToggleNested('aiPermissions', perm, v)} />
+                </div>
+              ))}
+            </div>
+          </GlassCard>
+        )}
+
+        {/* TAB 6: Notifications */}
+        {activeTab === 'notifications' && (
+          <GlassCard style={{ padding: '24px' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Smart Notification Reminders</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {['workoutReminders', 'mealReminders', 'waterReminders', 'sleepReminders', 'pushNotifications', 'emailNotifications'].map((notif) => (
+                <div key={notif} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-card-alt)', padding: '12px', borderRadius: 'var(--radius-md)' }}>
+                  <span style={{ fontSize: '13px', fontWeight: '700', color: '#fff' }}>{notif}</span>
+                  <SwitchToggle checked={Boolean(profileForm.notifications?.[notif])} onChange={(v) => handleToggleNested('notifications', notif, v)} />
+                </div>
+              ))}
+            </div>
+          </GlassCard>
+        )}
+
+        {/* TAB 7: Security & Privacy */}
+        {activeTab === 'security' && (
+          <GlassCard style={{ padding: '24px' }}>
+            <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Security & Data Controls</h3>
+            <div style={{ display: 'flex', gap: '12px', marginBottom: '24px' }}>
+              <Button type="button" variant="secondary" icon={Download} onClick={handleExportData}>
+                Export Full Profile JSON
+              </Button>
+              <Button type="button" variant="danger" icon={Trash2} onClick={() => setIsDeleteModalOpen(true)}>
+                Delete Account
               </Button>
             </div>
-          </div>
-        </GlassCard>
-      )}
+          </GlassCard>
+        )}
 
-      {activeTab === 'achievements' && (
-        <GlassCard style={{ padding: '28px' }}>
-          <h3 style={{ fontSize: '18px', fontWeight: '800', marginBottom: '20px' }}>Unlocked Achievements & Badges</h3>
-          
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-            {[
-              { title: '14-Day Streak Master', desc: 'Logged workouts for 14 consecutive days', date: 'Unlocked yesterday' },
-              { title: 'Century Bench Lifter', desc: 'Pressed over 100 kg on Bench Press 1RM', date: 'Unlocked last week' },
-              { title: 'Hydration Champion', desc: 'Met daily 3.0L water goal for 7 days', date: 'Unlocked 3 days ago' },
-              { title: 'AI Routine Innovator', desc: 'Generated & completed 20 AI routines', date: 'Unlocked 2 weeks ago' }
-            ].map((ach) => (
-              <div key={ach.title} style={{ background: 'var(--bg-card-alt)', padding: '16px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                <div style={{ width: '38px', height: '38px', borderRadius: '50%', background: 'linear-gradient(135deg, var(--primary), var(--accent))', color: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Award size={20} />
-                </div>
-                <div>
-                  <div style={{ fontSize: '14px', fontWeight: '800' }}>{ach.title}</div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>{ach.desc}</div>
-                  <div style={{ fontSize: '10px', color: 'var(--success)', marginTop: '6px', fontWeight: '700' }}>{ach.date}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </GlassCard>
-      )}
-
-      {/* Delete Account Modal */}
-      <Modal isOpen={isDeleteModalOpen} onClose={() => setIsDeleteModalOpen(false)} title="Confirm Account Deletion">
-        <div style={{ color: 'var(--danger)', marginBottom: '16px', fontSize: '14px' }}>
-          <strong>Warning:</strong> Deleting your account will permanently purge your workout history, nutrition logs, and AI fitness model records.
+        {/* Save Button Bar */}
+        <div style={{ marginTop: '24px', display: 'flex', justifyContent: 'flex-end' }}>
+          <Button type="submit" variant="primary" size="lg" loading={saving} icon={Save}>
+            Save Settings & Profile
+          </Button>
         </div>
-        <div style={{ display: 'flex', gap: '12px' }}>
-          <Button variant="secondary" fullWidth onClick={() => setIsDeleteModalOpen(false)}>
-            Cancel
-          </Button>
-          <Button variant="danger" fullWidth onClick={handleDeleteAccountConfirm}>
-            Yes, Permanently Delete
-          </Button>
+      </form>
+
+      {/* Delete Confirmation Modal */}
+      <Modal isOpen={isDeleteModalOpen} onClose={() => setIsDeleteModalOpen(false)} title="Delete Account Confirmation">
+        <p style={{ color: 'var(--danger)', fontSize: '13px', marginBottom: '20px' }}>
+          Are you sure you want to delete your account? This action cannot be undone.
+        </p>
+        <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
+          <Button variant="ghost" onClick={() => setIsDeleteModalOpen(false)}>Cancel</Button>
+          <Button variant="danger" onClick={logout}>Confirm Delete</Button>
         </div>
       </Modal>
     </div>

@@ -75,6 +75,7 @@ export const AuthProvider = ({ children }) => {
     setToken(null);
     localStorage.removeItem('fitai_token');
     sessionStorage.removeItem('fitai_token');
+    localStorage.removeItem('fitai_onboarding_draft');
   };
 
   const updateProfile = async (profileData) => {
@@ -88,6 +89,18 @@ export const AuthProvider = ({ children }) => {
     return res;
   };
 
+  const completeOnboarding = async (onboardingData) => {
+    const res = await apiService.fetchApi('/auth/onboarding', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(onboardingData)
+    });
+
+    setUser(res.data.user);
+    localStorage.removeItem('fitai_onboarding_draft');
+    return res;
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -98,7 +111,8 @@ export const AuthProvider = ({ children }) => {
         login,
         register,
         logout,
-        updateProfile
+        updateProfile,
+        completeOnboarding
       }}
     >
       {children}
